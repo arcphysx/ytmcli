@@ -4,6 +4,8 @@ mod deck;
 mod dialogs;
 mod dots;
 mod karaoke;
+mod opening;
+mod pixels;
 
 use crate::{
     app::{Action, App, List, Tab, Target, TargetKind, Update},
@@ -24,15 +26,30 @@ const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "�
 /// From silent to loud.
 const BARS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 const AUTHOR: &str = "Arcphysx";
+/// Between the letters of the logo.
+const LETTER_GAP: u16 = 2;
+/// Y T M C L I
+const SMALL_LETTERS: [[&str; 3]; 6] = [
+    ["█ █", "▀█▀", " ▀ "],
+    ["▀█▀", " █ ", " ▀ "],
+    ["█▄ ▄█", "█ ▀ █", "▀   ▀"],
+    ["█▀▀", "█  ", "▀▀▀"],
+    ["█  ", "█  ", "▀▀▀"],
+    ["█", "█", "▀"],
+];
 
 pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let area = frame.area();
     app.targets.clear();
-    let mut canvas = Canvas { buffer: frame.buffer_mut(), theme, app };
+    let mut canvas = Canvas { buffer: frame.buffer_mut(), theme, app, landing: None };
     canvas.fill(area, theme.background);
     if area.width < 40 || area.height < 12 {
         canvas.text(area.x, area.y, area.width, "Please make this window a little bigger.", canvas.style(theme.text));
         return;
+    }
+    let opening = canvas.app.opening_progress();
+    if let Some((time, 0.0)) = opening {
+        return canvas.opening(area, time, 0.0);
     }
     canvas.header(Rect { height: 1, ..area });
     let deck_height = canvas.deck(Rect { y: area.y + 1, height: area.height - 1, ..area });
@@ -42,12 +59,21 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     if let Some(overlay) = canvas.app.overlay {
         canvas.overlay(area, overlay);
     }
+    if let Some((time, gone)) = opening {
+        canvas.opening(area, time, gone);
+    }
+}
+
+fn small_logo_width() -> u16 {
+    SMALL_LETTERS.iter().map(|rows| rows[0].width() as u16 + LETTER_GAP).sum::<u16>() - LETTER_GAP
 }
 
 struct Canvas<'a> {
     buffer: &'a mut Buffer,
     theme: &'a Theme,
     app: &'a mut App,
+    /// Where the logo of the opening flies to.
+    landing: Option<(u16, u16)>,
 }
 
 /// Something in the header.
@@ -344,42 +370,44 @@ impl Canvas<'_> {
     /// What the search shows before the first one.
     fn welcome(&mut self, area: Rect) {
         const HINT: &str = "Search YouTube Music for a song or an artist.";
-        // Y T M C L I
-        const LETTERS: [[&str; 3]; 6] = [
-            ["█ █", "▀█▀", " ▀ "],
-            ["▀█▀", " █ ", " ▀ "],
-            ["█▄ ▄█", "█ ▀ █", "▀   ▀"],
-            ["█▀▀", "█  ", "▀▀▀"],
-            ["█  ", "█  ", "▀▀▀"],
-            ["█", "█", "▀"],
-        ];
         if area.height < 8 {
             return self.message(area, HINT, None);
         }
         self.app.list_height = area.height.into();
-        let width: u16 = LETTERS.iter().map(|rows| rows[0].width() as u16 + 2).sum::<u16>() - 2;
         let top = area.y + (area.height - 7) / 2;
-        let left = area.x + (area.width - width) / 2;
-        let time = self.app.time();
-        let mut x = left;
-        for rows in LETTERS {
-            for (row, text) in rows.into_iter().enumerate() {
-                for (at, dot) in text.chars().enumerate() {
-                    let place = f64::from(x + at as u16 - left) / f64::from(width);
-                    let wave = ((time * 2.4 - place * 7.0 + row as f64 * 0.5).sin() * 0.5 + 0.5).powi(6);
-                    let color = mix(self.theme.blend(place), self.theme.text, wave * 0.7);
-                    self.text(x + at as u16, top + row as u16, 1, dot.to_string(), self.style(color));
-                }
-            }
-            x += rows[0].width() as u16 + 2;
+        let left = area.x + (area.width - small_logo_width()) / 2;
+        if self.app.opening_progress().is_some() && self.app.overlay.is_none() {
+            self.landing = Some((left, top));
+        } else {
+            self.small_logo(left, top);
         }
         self.centered(area, top + 4, HINT, self.style(self.theme.muted));
         self.centered(
             area,
             top + 6,
-            &format!("made by {AUTHOR}"),
+            &format!("made by {AUTHOR}  ·  v{}", env!("CARGO_PKG_VERSION")),
             self.style(self.theme.detail).add_modifier(Modifier::DIM),
         );
+    }
+
+    /// The name in three rows.
+    fn small_logo(&mut self, x: u16, y: u16) {
+        let mut left = 0;
+        for rows in SMALL_LETTERS {
+            for (row, text) in (0..).zip(rows) {
+                for (at, dot) in (left..).zip(text.chars()) {
+                    let color = self.logo_color(f64::from(at) / f64::from(small_logo_width()), f64::from(row));
+                    self.text(x + at, y + row, 1, dot.to_string(), self.style(color));
+                }
+            }
+            left += rows[0].width() as u16 + LETTER_GAP;
+        }
+    }
+
+    /// Light runs through the small logo. `place` goes from 0 to 1.
+    fn logo_color(&self, place: f64, row: f64) -> Color {
+        let wave = ((self.app.time() * 2.4 - place * 7.0 + row * 0.5).sin() * 0.5 + 0.5).powi(6);
+        mix(self.theme.blend(place), self.theme.text, wave * 0.7)
     }
 
     fn message(&mut self, area: Rect, text: &str, button: Option<(&str, &str, Action)>) {

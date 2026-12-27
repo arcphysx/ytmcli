@@ -2,7 +2,9 @@
 //!
 //! `cargo xtask build` does it with optimizations, `cargo xtask build --debug` without.
 //! `cargo xtask package` also makes the archive that a release offers for this
-//! kind of computer.
+//! kind of computer. `cargo xtask version minor` prepares the next one.
+
+mod version;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -14,14 +16,15 @@ use std::{
 const LOADER: &str = include_str!("loader.js");
 
 fn main() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("xtask is inside the workspace")?;
     let arguments: Vec<String> = env::args().skip(1).collect();
     let (release, archive) = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["build"] => (true, false),
         ["build", "--debug"] => (false, false),
         ["package"] => (true, true),
-        _ => bail!("usage: cargo xtask build [--debug], or cargo xtask package"),
+        ["version", wanted] => return version::set(root, wanted),
+        _ => bail!("usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3>"),
     };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("xtask is inside the workspace")?;
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let profile = target.join(if release { "release" } else { "debug" });
 
@@ -30,6 +33,9 @@ fn main() -> Result<()> {
     build.args(["build", "--package", "ytmcli", "--package", "ytmcli-engine"]).env("YTMCLI_PAGE_DIR", &page);
     if release {
         build.arg("--release");
+    }
+    if let Some(source) = source(root) {
+        build.env("YTMCLI_BUILD", source);
     }
     run(&mut build)?;
 
@@ -65,6 +71,17 @@ fn package(root: &Path, target: &Path, folder: &Path) -> Result<()> {
     run(pack.arg("-czf").arg(&archive).arg("-C").arg(target).arg("ytmcli"))?;
     println!("Packed {}", archive.display());
     Ok(())
+}
+
+/// Which commit this is, for `ytm --version`. Unknown without Git.
+fn source(root: &Path) -> Option<String> {
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git").current_dir(root).args(arguments).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let commit = git(&["log", "-1", "--format=%h, %cs"])?;
+    let is_changed = !git(&["status", "--porcelain"])?.is_empty();
+    Some(if is_changed { format!("{commit}, with changes") } else { commit })
 }
 
 fn cargo(root: &Path) -> Command {

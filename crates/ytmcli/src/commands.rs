@@ -17,7 +17,7 @@ fn running() -> Result<Engine> {
 }
 
 /// The engine, started if necessary.
-pub fn started() -> Result<Engine> {
+fn started() -> Result<Engine> {
     if let Some(engine) = Engine::running()? {
         return Ok(engine);
     }
@@ -318,11 +318,7 @@ pub fn window() -> Result<()> {
 }
 
 pub fn quit() -> Result<()> {
-    if let Some(mut engine) = Engine::running()? {
-        engine.ask(Command::Quit)?;
-        engine::wait_until_gone()?;
-    }
-    Ok(())
+    engine::stop()
 }
 
 /// Installs the newest version.

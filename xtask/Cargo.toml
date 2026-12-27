@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Builds and packages ytmcli: `cargo xtask build`"
+description = "Builds, packages and versions ytmcli: `cargo xtask build`"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,9 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 cef = { workspace = true, features = ["build-util"] }
+semver = "1"
 # Must match the wasm-bindgen version in crates/page.
 wasm-bindgen-cli-support = "=0.2.131"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = "1"
-semver = "1"

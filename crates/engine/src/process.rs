@@ -62,8 +62,8 @@ pub fn run_browser() -> anyhow::Result<()> {
         // The page module reads a few English labels.
         locale: "en-US".into(),
         accept_language_list: "en-US,en".into(),
-        keychain_service_name: "ytmcli".into(),
-        keychain_account_name: "ytmcli browser".into(),
+        keychain_service_name: paths::KEYCHAIN_ENTRY[0].into(),
+        keychain_account_name: paths::KEYCHAIN_ENTRY[1].into(),
         ..Settings::default()
     };
     let mut app = app(Some(engine.clone()));

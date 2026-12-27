@@ -161,7 +161,8 @@ impl Canvas<'_> {
     }
 
     fn settings(&mut self, area: Rect) {
-        let height = if self.app.has_keychain { 17 } else { 13 };
+        let count = if self.app.has_keychain { 4 } else { 3 };
+        let height = count as u16 * 4 + 5;
         let inner = self.dialog(area, 64, height, "SETTINGS");
         let theme = self.theme;
         let updates = match self.app.settings.updates {
@@ -180,15 +181,17 @@ impl Canvas<'_> {
             "LRCLIB knows when each line is sung. It is told the",
             "title, artist and length of songs you open lyrics for.",
         ];
+        let opening = if self.app.settings.skip_opening { "OFF" } else { "ON" };
+        let about_opening = ["Plays while ytmcli starts. Any key skips it.", ""];
         let place = PLACES[usize::from(self.app.settings.keychain)].0.to_uppercase();
         let about_place =
             ["Where ytmcli keeps your Google sign-in on this Mac.", "After a change, you sign in once more."];
         let rows = [
             ("t", "Exact lyrics timing", timing, about_timing, Action::ExactLyrics),
             ("u", "New versions", updates, about_updates, Action::NextUpdates),
+            ("o", "Opening animation", opening, about_opening, Action::Opening),
             ("k", "Google sign-in", &place, about_place, Action::AskKeychain),
         ];
-        let count = if self.app.has_keychain { 3 } else { 2 };
         for (at, (key, name, value, about, action)) in rows.into_iter().take(count).enumerate() {
             let place = Rect { y: inner.y + 1 + at as u16 * 4, height: 3, ..inner }.intersection(inner);
             self.entry(place, at, [key, name, &format!("‹ {value} ›")], about, action);

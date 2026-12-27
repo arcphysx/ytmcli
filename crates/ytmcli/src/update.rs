@@ -84,7 +84,7 @@ fn archive() -> String {
 /// Where the installer has put ytmcli.
 #[derive(Clone, Debug)]
 pub struct Installation {
-    folder: PathBuf,
+    pub folder: PathBuf,
 }
 
 impl Installation {

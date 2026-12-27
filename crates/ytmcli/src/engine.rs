@@ -9,7 +9,7 @@ use std::{
     io,
     io::{BufRead, BufReader, Write},
     os::unix::{net::UnixStream, process::CommandExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
@@ -184,18 +184,36 @@ impl Engine {
 /// Stops the engine and forgets everything in its browser. The next one starts
 /// afresh, with the sign-in kept wherever the settings say.
 pub fn start_over() -> Result<()> {
+    stop()?;
+    for folder in [Some(paths::browser()?), paths::cache()?].into_iter().flatten() {
+        remove_folder(&folder).context("cannot remove the old sign-in")?;
+    }
+    Ok(())
+}
+
+/// Stops the engine, if it is running.
+pub fn stop() -> Result<()> {
     if let Some(mut engine) = Engine::running()? {
         engine.commands.send(Command::Quit)?;
         wait_until_gone()?;
     }
-    match fs::remove_dir_all(paths::browser()?) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error).context("cannot remove the old sign-in"),
-        _ => Ok(()),
+    Ok(())
+}
+
+/// Removes a folder that a quitting engine may still write its last files to.
+pub fn remove_folder(folder: &Path) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match fs::remove_dir_all(folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if started.elapsed() < Duration::from_secs(3) => thread::sleep(Duration::from_millis(50)),
+            result => return result,
+        }
     }
 }
 
 /// Waits until a quitting engine has closed its socket.
-pub fn wait_until_gone() -> Result<()> {
+fn wait_until_gone() -> Result<()> {
     let path = paths::socket()?;
     let started = Instant::now();
     while path.exists() && UnixStream::connect(&path).is_ok() {

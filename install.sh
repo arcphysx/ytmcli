@@ -9,7 +9,8 @@
 #   ~/.local/lib/ytmcli/current             link to the version in use
 #   ~/.local/bin/ytm                        link to the program
 #
-# ytmcli updates itself inside the same folders. To remove it, delete them.
+# ytmcli updates itself inside the same folders. `ytm uninstall` removes them and
+# everything else that ytmcli has stored.
 set -eu
 
 releases=${YTMCLI_RELEASES:-https://github.com/arcphysx/ytmcli/releases}
@@ -22,6 +23,14 @@ fail() {
   exit 1
 }
 has() { command -v "$1" >/dev/null 2>&1; }
+# Prints a question and reads the answer. The script itself may come through a
+# pipe, so this needs the terminal, and fails without one.
+ask() {
+  (: </dev/tty >/dev/tty) 2>/dev/null || return 1
+  printf '%s [Y/n] ' "$1" >/dev/tty
+  read -r answer </dev/tty || return 1
+  case $answer in '' | [Yy]*) ;; *) return 1 ;; esac
+}
 
 platform() {
   case $(uname -s) in
@@ -94,23 +103,34 @@ profile ytmcli $folder/*/engine/ytmcli-engine flags=(unconfined) {
   say "This system blocks the sandbox that protects you from web pages. ytmcli does"
   say "not start without it. One file, /etc/apparmor.d/ytmcli, allows it for ytmcli"
   say "alone, also after updates. Creating it needs your administrator password."
-  answer=n
-  if [ -r /dev/tty ] && [ -w /dev/tty ] && has sudo; then
-    printf 'Create it now? [Y/n] ' >/dev/tty
-    read -r answer </dev/tty || answer=n
+  if has sudo && ask "Create it now?"; then
+    printf '%s\n' "$profile" | sudo tee /etc/apparmor.d/ytmcli >/dev/null &&
+      sudo apparmor_parser -r /etc/apparmor.d/ytmcli && return
   fi
-  case $answer in
-    '' | [Yy]*)
-      printf '%s\n' "$profile" | sudo tee /etc/apparmor.d/ytmcli >/dev/null &&
-        sudo apparmor_parser -r /etc/apparmor.d/ytmcli && return
-      ;;
-  esac
   say ''
   say "To do it yourself, put this into /etc/apparmor.d/ytmcli:"
   say ''
   say "$profile"
   say ''
   say "Then run: sudo apparmor_parser -r /etc/apparmor.d/ytmcli"
+}
+
+# Lets ytm add a few lines to the startup file of the user's shell, which put it
+# on the PATH and complete its commands with the tab key. Fails if the user does
+# not want that.
+set_up_shell() {
+  case ${SHELL:-} in
+    */zsh | */bash | */fish) ;;
+    *) return 1 ;;
+  esac
+  for file in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/ytmcli.fish"; do
+    if grep -qs '>>> ytmcli >>>' "$file"; then return 0; fi
+  done
+  say ''
+  say "A few lines in the startup file of ${SHELL##*/} let it find ytm, and complete its"
+  say "commands when you press the tab key."
+  ask "Add them now?" && "$folder/current/ytm" completions
 }
 
 # The line that puts a folder on the PATH of the user's shell.
@@ -171,6 +191,7 @@ main() {
 
   say ''
   say "ytmcli $version is installed. Start it with: ytm"
+  if set_up_shell; then return; fi
   case :$PATH: in
     *:"$programs":*) ;;
     *)

@@ -25,6 +25,11 @@ const NOTICE_TIME: Duration = Duration::from_secs(6);
 const STALLED: Duration = Duration::from_secs(2);
 /// Loading takes a few seconds, unless macOS waits for the user.
 const SLOW_LOAD: Duration = Duration::from_secs(6);
+/// How long the opening plays, and how long it takes to make room for the player.
+const OPENING: Duration = Duration::from_millis(2900);
+const CLOSING: Duration = Duration::from_millis(1000);
+/// The same for those who are in a hurry.
+const SKIPPING: Duration = Duration::from_millis(500);
 const UPDATE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long "Later" lasts, in seconds.
 const LATER: u64 = 24 * 60 * 60;
@@ -84,6 +89,8 @@ pub enum Action {
     Settings,
     ExactLyrics,
     NextUpdates,
+    /// Whether the opening plays from now on.
+    Opening,
     /// Shows what there is to know about a new version.
     Update,
     Install,
@@ -224,9 +231,18 @@ pub struct Notice {
     since: Instant,
 }
 
+struct Opening {
+    since: Instant,
+    /// When it started to go away, and how long that takes.
+    leaving: Option<(Instant, Duration)>,
+}
+
 pub struct App {
     pub now: Instant,
     started: Instant,
+    opening: Option<Opening>,
+    /// The opening lasts at least until then.
+    pub has_engine: bool,
     pub tab: Tab,
     pub session: Session,
     loading_since: Instant,
@@ -286,6 +302,8 @@ impl App {
         Self {
             now,
             started: now,
+            opening: None,
+            has_engine: false,
             tab: Tab::Search,
             session: Session::Loading,
             loading_since: now,
@@ -332,6 +350,7 @@ impl App {
     /// Moves everything on that changes by itself.
     pub fn advance(&mut self, now: Instant) {
         self.now = now;
+        self.advance_opening();
         self.motion.advance(now, self.player.playing && !self.player.ad, self.progress());
         self.songbook.follow(if self.player.ad { -1.0 } else { self.position() });
         if self.next_check.is_some_and(|at| at <= now) && self.settings.updates != Updates::Off {
@@ -346,9 +365,46 @@ impl App {
             self.tell("macOS may be asking for your password. Choose Always Allow to go on.");
         }
         let is_calm = !self.editing || self.last_key.is_none_or(|key| now.duration_since(key) > CALM);
-        if self.asks_for_update && self.overlay.is_none() && is_calm {
+        if self.asks_for_update && self.overlay.is_none() && self.opening.is_none() && is_calm {
             self.asks_for_update = false;
             self.open_overlay(Overlay::Update);
+        }
+    }
+
+    /// Plays the opening, which also hides that the engine is still starting.
+    pub fn open(&mut self) {
+        self.opening = Some(Opening { since: self.now, leaving: None });
+    }
+
+    /// How long the opening has played in seconds, and how much of it is gone.
+    pub fn opening_progress(&self) -> Option<(f64, f64)> {
+        let Opening { since, leaving } = self.opening.as_ref()?;
+        let gone = leaving.map_or(0.0, |(leaving, length)| {
+            (self.now.duration_since(leaving).as_secs_f64() / length.as_secs_f64()).clamp(0.001, 1.0)
+        });
+        Some((self.now.duration_since(*since).as_secs_f64(), gone))
+    }
+
+    fn advance_opening(&mut self) {
+        let now = self.now;
+        if let Some(Opening { since, leaving }) = &mut self.opening {
+            if leaving.is_none() && self.has_engine && now.duration_since(*since) >= OPENING {
+                *leaving = Some((now, CLOSING));
+            }
+            if leaving.is_some_and(|(leaving, length)| now.duration_since(leaving) >= length) {
+                self.opening = None;
+            }
+        }
+    }
+
+    /// Returns whether there was anything to skip.
+    fn skip_opening(&mut self) -> bool {
+        match &mut self.opening {
+            Some(Opening { leaving: leaving @ None, .. }) => {
+                *leaving = Some((self.now, SKIPPING));
+                true
+            }
+            _ => false,
         }
     }
 
@@ -372,6 +428,7 @@ impl App {
 
     pub fn is_animated(&self) -> bool {
         self.player.playing
+            || self.opening.is_some()
             || self.motion.is_moving()
             || self.busy().is_some()
             || self.session == Session::Loading
@@ -653,6 +710,10 @@ impl App {
         if control && key.code == KeyCode::Char('c') {
             return self.act(Action::Quit);
         }
+        // Whoever types right away means it. Other keys only skip.
+        if self.skip_opening() && matches!(key.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char(' ')) {
+            return;
+        }
         // Function keys work everywhere, even while typing.
         match key.code {
             KeyCode::F(7) => return self.act(Action::Previous),
@@ -718,9 +779,9 @@ impl App {
                 &[Action::KeepSignIn { in_keychain: false }, Action::KeepSignIn { in_keychain: true }, Action::Close]
             }
             (Overlay::Settings, _) if self.has_keychain => {
-                &[Action::ExactLyrics, Action::NextUpdates, Action::AskKeychain]
+                &[Action::ExactLyrics, Action::NextUpdates, Action::Opening, Action::AskKeychain]
             }
-            (Overlay::Settings, _) => &[Action::ExactLyrics, Action::NextUpdates],
+            (Overlay::Settings, _) => &[Action::ExactLyrics, Action::NextUpdates, Action::Opening],
             (Overlay::Update, Update::Installing { .. }) => &[Action::Close],
             (Overlay::Update, _) => &[Action::Install, Action::Later, Action::AlwaysInstall],
         }
@@ -751,6 +812,7 @@ impl App {
             (Overlay::SignOut, KeyCode::Char('y')) => self.act(Action::SignOut),
             (Overlay::Settings, KeyCode::Char('t')) => self.act(Action::ExactLyrics),
             (Overlay::Settings, KeyCode::Char('u')) => self.act(Action::NextUpdates),
+            (Overlay::Settings, KeyCode::Char('o')) => self.act(Action::Opening),
             (Overlay::Settings, KeyCode::Char('k')) if self.has_keychain => self.act(Action::AskKeychain),
             (Overlay::Keychain { .. }, KeyCode::Char('1')) => self.act(Action::KeepSignIn { in_keychain: false }),
             (Overlay::Keychain { .. }, KeyCode::Char('2')) => self.act(Action::KeepSignIn { in_keychain: true }),
@@ -801,6 +863,9 @@ impl App {
     fn mouse(&mut self, mouse: MouseEvent) {
         let at = Position::new(mouse.column, mouse.row);
         self.mouse = Some(at);
+        if matches!(mouse.kind, MouseEventKind::Down(_)) && self.skip_opening() {
+            return;
+        }
         let target = self.targets.iter().rev().find(|target| target.area.contains(at)).copied();
         let share = |area: Rect| f64::from(at.x - area.x) / f64::from(area.width.max(2) - 1);
         match (mouse.kind, target.map(|target| (target.kind, target.area))) {
@@ -957,6 +1022,10 @@ impl App {
             }
             Action::NextUpdates => {
                 self.settings.updates = self.settings.updates.next();
+                self.jobs.push(Job::SaveSettings);
+            }
+            Action::Opening => {
+                self.settings.skip_opening = !self.settings.skip_opening;
                 self.jobs.push(Job::SaveSettings);
             }
             Action::Update => self.show_update(),
@@ -1679,5 +1748,90 @@ mod tests {
         assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::SaveSettings]);
         stage.press(KeyCode::Esc);
         assert!(stage.app.overlay.is_none());
+    }
+
+    fn with_opening(width: u16, height: u16) -> Stage {
+        let mut stage = Stage::new(width, height);
+        stage.app.open();
+        stage
+    }
+
+    #[test]
+    fn the_opening_ends_once_the_engine_is_there() {
+        let mut stage = with_opening(100, 30);
+        stage.wait(OPENING * 3);
+        assert!(!stage.screen().contains("CASSETTE"));
+        stage.app.has_engine = true;
+        stage.wait(Duration::ZERO);
+        stage.wait(CLOSING / 2);
+        assert!(stage.app.opening_progress().is_some_and(|(_, gone)| gone == 0.5));
+        stage.wait(CLOSING);
+        assert!(stage.app.opening_progress().is_none() && stage.screen().contains("CASSETTE"));
+    }
+
+    #[test]
+    fn any_key_skips_the_opening_and_letters_are_typed() {
+        for (key, typed) in [(KeyCode::Char('q'), "q"), (KeyCode::Char(' '), ""), (KeyCode::Enter, "")] {
+            let mut stage = with_opening(100, 30);
+            stage.wait(Duration::from_millis(300));
+            assert!(stage.press(key).is_empty());
+            assert!(stage.app.exit.is_none());
+            assert_eq!(stage.app.input.text(), typed);
+            stage.wait(SKIPPING);
+            assert!(stage.app.opening_progress().is_none());
+        }
+        let mut stage = with_opening(100, 30);
+        stage.screen();
+        assert!(stage.click_at(20, 9).is_empty());
+        stage.wait(SKIPPING);
+        assert!(stage.app.opening_progress().is_none());
+    }
+
+    /// The last picture of the opening is the start page, so nothing jumps.
+    #[test]
+    fn the_opening_turns_into_the_start_page() {
+        let mut stage = with_opening(100, 32);
+        stage.app.has_engine = true;
+        stage.wait(OPENING);
+        stage.wait(CLOSING - Duration::from_micros(1));
+        assert!(stage.app.opening_progress().is_some());
+        stage.screen();
+        let last = stage.terminal.backend().buffer().clone();
+        stage.wait(Duration::from_micros(1));
+        assert!(stage.app.opening_progress().is_none());
+        stage.screen();
+        // The same picture can be made of different characters.
+        let look = |cell: &ratatui::buffer::Cell| match cell.symbol() {
+            "▀" => (String::new(), cell.fg, cell.bg),
+            "▄" => (String::new(), cell.bg, cell.fg),
+            "█" => (String::new(), cell.fg, cell.fg),
+            " " => (String::new(), cell.bg, cell.bg),
+            other => (other.to_owned(), cell.fg, cell.bg),
+        };
+        for (before, after) in last.content.iter().zip(&stage.terminal.backend().buffer().content) {
+            assert_eq!(look(before), look(after));
+        }
+    }
+
+    #[test]
+    fn the_opening_can_be_drawn_in_every_window() {
+        for (width, height) in [(1, 1), (40, 12), (41, 13), (60, 16), (61, 40), (84, 24), (200, 60), (250, 12)] {
+            let mut stage = with_opening(width, height);
+            stage.app.has_engine = true;
+            for _ in 0..50 {
+                stage.wait(Duration::from_millis(100));
+                stage.screen();
+            }
+            assert!(stage.app.opening_progress().is_none());
+        }
+    }
+
+    #[test]
+    fn the_opening_can_be_turned_off() {
+        let mut stage = Stage::new(100, 30);
+        stage.press(KeyCode::Esc);
+        stage.typed(",o");
+        assert!(stage.app.settings.skip_opening);
+        assert_eq!(stage.app.jobs, [Job::SaveSettings]);
     }
 }

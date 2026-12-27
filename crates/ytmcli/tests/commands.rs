@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
+    os::unix::{fs::symlink, net::UnixListener},
     path::PathBuf,
     process::{Command as Process, Output},
     sync::mpsc::{Receiver, channel},
@@ -165,4 +165,69 @@ fn after_an_update_the_old_engine_keeps_its_song() {
     let engine = home.engine(VERSION, "0.0.1", false);
     assert!(!home.run(&["pause"]).status.success());
     assert_eq!(engine.try_iter().collect::<Vec<_>>(), [Command::Quit]);
+}
+
+#[test]
+fn versions_can_be_asked_for() {
+    let home = Home::new("version");
+    // The installer and the updater compare this.
+    assert_eq!(text(&home.run(&["-V"])), format!("ytmcli {RELEASE}\n"));
+    let long = text(&home.run(&["--version"]));
+    assert!(long.starts_with(&format!("ytmcli {RELEASE}")) && long.ends_with("\nMade by Arcphysx\n"), "{long}");
+}
+
+#[test]
+fn shells_learn_the_commands_but_not_the_secret_ones() {
+    let home = Home::new("shells");
+    for shell in ["zsh", "bash", "fish"] {
+        let rules = text(&home.run(&["completions", shell]));
+        assert!(rules.contains("playlist") && rules.contains("uninstall"), "{shell}");
+        assert!(!rules.contains("sign-in") && !rules.contains("sign_in"), "{shell}");
+    }
+}
+
+/// Everything goes, except what somebody else has put there.
+#[test]
+fn uninstalling_removes_what_belongs_to_ytmcli() {
+    let home = Home::new("gone");
+    let user = home.0.join("user");
+    let (data, versions, programs) = (user.join("data"), user.join(".local/lib/ytmcli"), user.join(".local/bin"));
+    for folder in [data.join("browser/Default"), versions.join("0.0.1"), programs.clone()] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(data.join("settings.json"), "{}").unwrap();
+    fs::write(versions.join("0.0.1/ytm"), "").unwrap();
+    symlink("0.0.1", versions.join("current")).unwrap();
+    symlink(versions.join("current/ytm"), programs.join("ytm")).unwrap();
+    fs::write(programs.join("other"), "").unwrap();
+    fs::write(user.join(".zshrc"), "alias a=b\n").unwrap();
+    let run = |arguments: &[&str]| {
+        let mut program = Process::new(env!("CARGO_BIN_EXE_ytm"));
+        program.args(arguments).env_clear().env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/zsh");
+        program.env("HOME", &user).env("YTMCLI_HOME", &data).output().unwrap()
+    };
+    assert!(run(&["completions"]).status.success());
+    assert!(fs::read_to_string(user.join(".zshrc")).unwrap().contains("ytm completions zsh"));
+
+    // Without anyone to ask, nothing happens.
+    let unsure = run(&["uninstall"]);
+    assert!(!unsure.status.success() && text(&unsure).contains("--yes"));
+    assert!(data.join("settings.json").exists() && versions.join("0.0.1/ytm").exists());
+
+    fs::write(data.join("mine.txt"), "").unwrap();
+    let done = run(&["uninstall", "--yes"]);
+    assert!(done.status.success(), "{}", text(&done));
+    assert!(text(&done).contains("~/.zshrc") && text(&done).contains("mine.txt"));
+    let left = |folder: &PathBuf| {
+        let names = fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!((left(&data), left(&programs)), (vec!["mine.txt".into()], vec!["other".into()]));
+    assert!(!versions.exists());
+    assert_eq!(fs::read_to_string(user.join(".zshrc")).unwrap(), "alias a=b\n");
+
+    fs::remove_file(data.join("mine.txt")).unwrap();
+    assert!(run(&["uninstall", "--yes"]).status.success());
+    assert!(!data.exists());
+    assert!(text(&run(&["uninstall"])).contains("nothing to remove"));
 }

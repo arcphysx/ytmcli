@@ -7,17 +7,20 @@ mod input;
 mod lyrics;
 mod motion;
 mod settings;
+mod shell;
 mod songbook;
 mod theme;
 mod touchbar;
 mod tui;
 mod ui;
+mod uninstall;
 mod update;
 mod web;
 
 use anyhow::{Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueHint};
 use commands::{Seek, Volume};
+use shell::Shell;
 use std::{
     io::{IsTerminal, stdin, stdout},
     process::ExitCode,
@@ -34,7 +37,7 @@ use ytmcli_protocol::Command;
     name = "ytmcli",
     bin_name = "ytm",
     version,
-    long_version = concat!(env!("CARGO_PKG_VERSION"), "\nMade by Arcphysx"),
+    long_version = long_version(),
     after_help = "Made by Arcphysx. Not affiliated with YouTube or Google."
 )]
 struct Arguments {
@@ -48,7 +51,10 @@ struct Arguments {
 #[derive(Subcommand)]
 enum Task {
     /// Play a song, or continue after a pause
-    Play { query: Vec<String> },
+    Play {
+        #[arg(value_hint = ValueHint::Other)]
+        query: Vec<String>,
+    },
     /// Pause the music
     Pause,
     /// Pause or continue
@@ -60,12 +66,12 @@ enum Task {
     Prev,
     /// Jump to a time (90, 1:30) or by some seconds (+10, -10)
     Seek {
-        #[arg(allow_hyphen_values = true, value_parser = commands::parse_seek)]
+        #[arg(allow_hyphen_values = true, value_parser = commands::parse_seek, value_hint = ValueHint::Other)]
         target: Seek,
     },
     /// Print the volume or change it (40, +5, -5)
     Volume {
-        #[arg(allow_hyphen_values = true, value_parser = commands::parse_volume)]
+        #[arg(allow_hyphen_values = true, value_parser = commands::parse_volume, value_hint = ValueHint::Other)]
         change: Option<Volume>,
     },
     /// Shuffle the queue
@@ -74,7 +80,7 @@ enum Task {
     Repeat,
     /// List matching songs
     Search {
-        #[arg(required = true)]
+        #[arg(required = true, value_hint = ValueHint::Other)]
         query: Vec<String>,
     },
     /// List the queue
@@ -85,7 +91,7 @@ enum Task {
     Playlists,
     /// Play one of your playlists by name
     Playlist {
-        #[arg(required = true)]
+        #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
     },
     /// Print what is playing
@@ -104,6 +110,23 @@ enum Task {
     Quit,
     /// Install the newest version of ytmcli
     Update,
+    /// Let the tab key complete these commands in your shell
+    Completions {
+        /// Print the rules for this shell instead of setting it up
+        shell: Option<Shell>,
+    },
+    /// Remove ytmcli and everything it has stored
+    Uninstall {
+        /// Do not ask first
+        #[arg(short, long)]
+        yes: bool,
+    },
+}
+
+fn long_version() -> String {
+    // `cargo xtask` knows the commit.
+    let build = option_env!("YTMCLI_BUILD").map(|build| format!(" ({build})")).unwrap_or_default();
+    format!("{}{build}\nMade by Arcphysx", env!("CARGO_PKG_VERSION"))
 }
 
 fn main() -> ExitCode {
@@ -139,13 +162,19 @@ fn run(arguments: Arguments) -> Result<()> {
         Task::Window => commands::window(),
         Task::Quit => commands::quit(),
         Task::Update => commands::update(),
+        Task::Completions { shell: None } => shell::set_up(),
+        Task::Completions { shell: Some(shell) } => {
+            print!("{}", shell.rules(&Arguments::command()));
+            Ok(())
+        }
+        Task::Uninstall { yes } => uninstall::uninstall(yes),
     }
 }
 
 fn full_screen(sign_in: bool) -> Result<()> {
     ensure!(stdin().is_terminal() && stdout().is_terminal(), "the player needs a terminal. See `ytm --help`");
     let installation = Installation::find();
-    if let Some(message) = tui::run(commands::started()?, installation, sign_in)? {
+    if let Some(message) = tui::run(installation, sign_in)? {
         println!("{message}");
     }
     Ok(())

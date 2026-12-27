@@ -13,6 +13,8 @@ pub struct Settings {
     /// Protects the saved sign-in with a key in the macOS keychain. macOS then
     /// asks for the user's password whenever a new version wants that key.
     pub keychain: bool,
+    /// Starts without the animation.
+    pub skip_opening: bool,
     /// Seconds since 1970 until which the update question stays away.
     pub ask_again_at: u64,
 }

@@ -27,7 +27,27 @@ installs it when you choose **Update now**. In the settings (`,`) you can let it
 install new versions automatically, or turn this off. `ytm update` does it
 from the shell.
 
-To remove ytmcli, delete `~/.local/lib/ytmcli` and `~/.local/bin/ytm`.
+[CHANGELOG.md](CHANGELOG.md) says what is new in each version, and
+`ytm --version` which one you have.
+
+### Tab completion
+
+The installer offers to set up your shell, so that the tab key completes ytm's
+commands: `ytm pl⇥`, or `ytm ⇥⇥` to see all of them. `ytm completions` does the
+same later. It works in zsh, bash and fish, and adds a few marked lines to the
+file that your shell reads when it starts.
+
+### Uninstall
+
+```sh
+ytm uninstall
+```
+
+It shows what it will remove and asks before it does: the app and its command,
+your settings, the sign-in with its keychain entry if there is one, the browser's
+cache, and the lines for the tab key. Your Google account and your playlists stay
+as they are. On Linux, so does an entry called "Chromium Safe Storage" in your
+desktop's keyring: every Chromium on the computer shares it.
 
 ## How it works
 
@@ -68,6 +88,9 @@ ytm lyrics             # print the words of the current song
 ytm status --json      # for scripts and status bars
 ytm quit               # stop the music and the background player
 ```
+
+The player opens like an old video tape. Any key skips that, and the settings
+(`,`) can turn it off.
 
 `ytm --help` lists every command.
 
@@ -135,7 +158,9 @@ folder `target/ytmcli`. Its parts belong together, so to install ytmcli, link to
 it instead of copying the program alone:
 
 ```sh
-ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm   # or any other folder on your PATH
+mkdir -p ~/.local/bin
+ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm
+~/.local/bin/ytm completions   # lets your shell find it, and the tab key complete it
 ```
 
 ### Linux
@@ -159,9 +184,17 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-To publish a version, raise the number in `Cargo.toml`, commit, and push a tag
-such as `v0.2.0`. GitHub then builds it for all four kinds of computers, and
-installed copies offer it as an update.
+Write what you change for users into `CHANGELOG.md`, below "Unreleased". To publish
+a version, let `xtask` raise the number:
+
+```sh
+cargo xtask version minor   # or major, patch, or a version such as 1.2.3
+```
+
+It puts the new number into `Cargo.toml`, `Cargo.lock` and the changelog, and
+prints the commands to commit, tag and push it. GitHub then builds that tag for all
+four kinds of computers, and installed copies offer it as an update. The very first
+release is `cargo xtask version 0.1.0`.
 
 The hooks need [betterleaks](https://betterleaks.com). They
 stop commits that contain secrets, or your computer's or your own name.
