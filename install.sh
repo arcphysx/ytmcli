@@ -48,6 +48,9 @@ platform() {
   if [ "$system" = macos ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
     processor=arm64
   fi
+  if [ "$system-$processor" = macos-x64 ]; then
+    fail "there is no version for Macs with an Intel processor. You can build it yourself: https://github.com/arcphysx/ytmcli#build"
+  fi
   if [ "$system" = linux ] && [ -z "$(getconf GNU_LIBC_VERSION 2>/dev/null || true)" ]; then
     fail "it needs a Linux system with glibc, such as Ubuntu, Debian, Fedora or Arch."
   fi

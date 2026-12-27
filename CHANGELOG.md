@@ -7,6 +7,9 @@ from before.
 
 ## Unreleased
 
+- No more downloads for Macs with an Intel processor. You can still build ytmcli
+  yourself on one.
+
 ## 0.1.0 (2026-12-27)
 
 The first version.

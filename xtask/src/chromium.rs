@@ -15,7 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Every kind of computer that has releases, as Rust and as the archives call it.
+/// Every kind of computer that can build ytmcli, as Rust and as the archives call it.
+/// Intel Macs have no releases, but their owners can still build it themselves.
 const PLATFORMS: [(&str, &str); 4] = [
     ("aarch64-apple-darwin", "macosarm64"),
     ("x86_64-apple-darwin", "macosx64"),

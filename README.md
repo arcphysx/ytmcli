@@ -9,7 +9,7 @@ Made by **Arcphysx**.
 
 ## Install
 
-On macOS and Linux:
+On Linux and on Macs with Apple silicon (M1 or newer):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/arcphysx/ytmcli/main/install.sh | sh
@@ -19,6 +19,9 @@ The script finds out which version your computer needs, checks the download and
 puts everything into `~/.local`. It needs no administrator rights, except on
 systems such as Ubuntu 24.04, where it asks before it allows ytmcli to use the
 sandbox that protects you from web pages.
+
+There is no download for Macs with an Intel processor. You can still
+[build ytmcli yourself](#build) on one.
 
 The app is called ytmcli, its command is `ytm`. Type that to start it.
 
@@ -203,7 +206,7 @@ cargo xtask version minor   # or major, patch, or a version such as 1.2.3
 
 It puts the new number into `Cargo.toml`, `Cargo.lock` and the changelog, and
 prints the commands to commit, tag and push it. GitHub then builds that tag for all
-four kinds of computers, as a draft that nobody sees yet. When it is done, sign and
+three kinds of computers, as a draft that nobody sees yet. When it is done, sign and
 publish it. From then on, installed copies offer it as an update.
 
 ```sh
@@ -220,8 +223,6 @@ copies know its public half, `crates/ytmcli/release-key.pub`.
   repository from sending an update to everybody. They could still change what the
   next draft is built from, so look at the commits before you sign.
 - The first installation is not covered: `install.sh` trusts GitHub.
-
-The very first release is `cargo xtask version 0.1.0`.
 
 To move to a newer Chromium, change the version of `cef` in `Cargo.toml`, run
 `cargo update --package cef`, and let `cargo xtask chromium` write down the new

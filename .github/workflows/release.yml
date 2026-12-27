@@ -24,7 +24,6 @@ jobs:
       matrix:
         include:
           - { platform: macos-arm64, runner: macos-15 }
-          - { platform: macos-x64, runner: macos-15-intel }
           # The oldest systems on offer, because newer ones can run what they build.
           - { platform: linux-x64, runner: ubuntu-22.04 }
           - { platform: linux-arm64, runner: ubuntu-22.04-arm }
