@@ -4,3 +4,7 @@ xtask = "run --quiet --package xtask --"
 # Without this, Chromium would be downloaded once per build configuration.
 [env]
 CEF_PATH = { value = "target/chromium", relative = true }
+# Cargo could also download Chromium by itself, but would not notice a wrong one.
+# `cargo xtask build` compares it with xtask/chromium.sums, so it has to come first.
+# This is no address, but Cargo's error message shows it.
+CEF_DOWNLOAD_URL = "run-cargo-xtask-build-first://chromium"

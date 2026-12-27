@@ -2,8 +2,11 @@
 //!
 //! `cargo xtask build` does it with optimizations, `cargo xtask build --debug` without.
 //! `cargo xtask package` also makes the archive that a release offers for this
-//! kind of computer. `cargo xtask version minor` prepares the next one.
+//! kind of computer. `cargo xtask version minor` prepares the next one, and
+//! `cargo xtask publish` signs and publishes it with the key from `cargo xtask key`.
 
+mod chromium;
+mod signing;
 mod version;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -23,11 +26,18 @@ fn main() -> Result<()> {
         ["build", "--debug"] => (false, false),
         ["package"] => (true, true),
         ["version", wanted] => return version::set(root, wanted),
-        _ => bail!("usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3>"),
+        ["publish"] => return signing::publish(root),
+        ["key"] => return signing::create_key(root),
+        ["chromium"] => return chromium::update(root),
+        _ => bail!(
+            "usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3> | publish | key | chromium"
+        ),
     };
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let profile = target.join(if release { "release" } else { "debug" });
 
+    // Comes first, because Cargo runs parts of Chromium's build.
+    let chromium = chromium::prepare(root)?;
     let page = build_page(root, &target)?;
     let mut build = cargo(root);
     build.args(["build", "--package", "ytmcli", "--package", "ytmcli-engine"]).env("YTMCLI_PAGE_DIR", &page);
@@ -46,15 +56,15 @@ fn main() -> Result<()> {
         fs::remove_dir_all(&output)?;
     }
     fs::create_dir_all(&output)?;
-    package_engine(&output, &profile)?;
+    run(cargo(root).args(["run", "--quiet", "--package", "xtask-bundle", "--"]).arg(&output).arg(&profile))?;
     let program = output.join("ytm");
     fs::copy(profile.join("ytm"), &program)?;
     println!("Built {}", program.display());
-    if archive { package(root, &target, &output) } else { Ok(()) }
+    if archive { package(root, &target, &output, &chromium) } else { Ok(()) }
 }
 
 /// Packs the folder. The names are the ones that `install.sh` and the updater ask for.
-fn package(root: &Path, target: &Path, folder: &Path) -> Result<()> {
+fn package(root: &Path, target: &Path, folder: &Path, chromium: &Path) -> Result<()> {
     let processor = match env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
@@ -62,7 +72,6 @@ fn package(root: &Path, target: &Path, folder: &Path) -> Result<()> {
     };
     fs::copy(root.join("LICENSE"), folder.join("LICENSE"))?;
     // Chromium's licenses have to come with it.
-    let chromium = cef::sys::get_cef_dir().context("Chromium is missing")?;
     fs::copy(chromium.join("CREDITS.html"), folder.join("CHROMIUM-LICENSES.html"))?;
     let archive = target.join(format!("ytmcli-{}-{processor}.tar.gz", env::consts::OS));
     let mut pack = Command::new("tar");
@@ -123,29 +132,12 @@ fn write_if_changed(path: &Path, contents: &[u8]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn package_engine(output: &Path, profile: &Path) -> Result<()> {
-    use cef::build_util::mac::{BundleInfo, bundle};
-    const NAME: &str = "ytmcli-engine";
-    let version = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-    let info = BundleInfo::new(NAME, "ytmcli.engine", "ytmcli", "en", version);
-    let app = bundle(output, profile, NAME, "ytmcli-engine-helper", None, info)?;
-    // Without this, a Dock icon would appear whenever the engine starts.
-    let path = app.join("Contents/Info.plist");
-    let mut properties: plist::Dictionary = plist::from_file(&path)?;
-    properties.insert("LSUIElement".into(), true.into());
-    plist::to_file_xml(&path, &properties)?;
-    Ok(())
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-#[cfg(target_os = "linux")]
-fn package_engine(output: &Path, profile: &Path) -> Result<()> {
-    let engine = output.join("engine");
-    cef::build_util::linux::bundle(&engine, profile, "ytmcli-engine")?;
-    // Chromium comes with more than 2 GB of debugging information.
-    run(Command::new("strip").arg("--strip-unneeded").arg(engine.join("libcef.so")))?;
-    for leftover in ["CMakeLists.txt", "archive.json"] {
-        fs::remove_file(engine.join(leftover))?;
-    }
-    Ok(())
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let is_plain = text.len().is_multiple_of(2) && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    is_plain
+        .then(|| (0..text.len()).step_by(2).filter_map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok()).collect())
 }

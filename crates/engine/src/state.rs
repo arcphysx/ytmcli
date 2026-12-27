@@ -19,7 +19,6 @@ pub trait Browser: Send + Sync {
     fn send_to_page(&self, request: Request);
     fn sign_in(&self);
     fn show_window(&self);
-    fn sign_out(&self);
     fn quit(&self);
 }
 
@@ -122,14 +121,13 @@ impl<B: Browser> Engine<B> {
                 state.reply(client, id, Ok(Reply::Done));
                 return self.update_meter(state, before);
             }
-            Command::SignIn | Command::ShowWindow | Command::SignOut | Command::Quit => {
+            Command::SignIn | Command::ShowWindow | Command::Quit => {
                 state.reply(client, id, Ok(Reply::Done));
                 // The browser may call back into this object.
                 drop(state);
                 return match command {
                     Command::SignIn => self.browser.sign_in(),
                     Command::ShowWindow => self.browser.show_window(),
-                    Command::SignOut => self.browser.sign_out(),
                     _ => self.quit(),
                 };
             }
@@ -326,9 +324,6 @@ mod tests {
         }
         fn show_window(&self) {
             self.log("window".into());
-        }
-        fn sign_out(&self) {
-            self.log("sign out".into());
         }
         fn quit(&self) {
             self.log("quit".into());

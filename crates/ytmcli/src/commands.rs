@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::io::{IsTerminal, Write, stdin, stdout};
-use ytmcli_protocol::{Command, EngineMessage, Player, Playlist, Queue, Repeat, Reply, Session, Track};
+use ytmcli_protocol::{Command, EngineMessage, Player, Playlist, Queue, Repeat, Reply, Session, Track, paths};
 
 /// The engine, for commands that make no sense without music.
 fn running() -> Result<Engine> {
@@ -247,7 +247,7 @@ pub fn login() -> Result<()> {
     }
     if HAS_KEYCHAIN && stdin().is_terminal() && stdout().is_terminal() && choose_place()? {
         drop(engine);
-        engine::start_over()?;
+        engine::forget()?;
         engine = started()?;
         engine.wait_until_loaded()?;
     }
@@ -295,20 +295,13 @@ fn choose_place() -> Result<bool> {
     Ok(is_new)
 }
 
-/// Forgets the Google account.
+/// Forgets the Google account, whatever state YouTube Music is in.
 pub fn logout() -> Result<()> {
-    let mut engine = started()?;
-    if engine.wait_until_loaded()? == Session::SignedOut {
+    if paths::browser()?.exists() {
+        engine::forget()?;
+        println!("You are signed out.");
+    } else {
         println!("You are not signed in.");
-        return Ok(());
-    }
-    engine.ask(Command::SignOut)?;
-    loop {
-        match engine.next()? {
-            EngineMessage::Session(Session::SignedOut) => break println!("You are signed out."),
-            EngineMessage::Session(Session::Offline) => bail!("YouTube Music can't be reached"),
-            _ => {}
-        }
     }
     Ok(())
 }
@@ -330,10 +323,18 @@ pub fn update() -> Result<()> {
         return Ok(());
     };
     let in_use = Engine::running()?.map(|engine| engine.release).unwrap_or_default();
-    installation.install(version, &in_use, |percent| match percent {
-        100 => eprintln!("\rUnpacking version {version}…       "),
-        _ => eprint!("\rDownloading version {version}… {percent}%"),
-    })?;
+    let mut is_line_open = false;
+    let result = installation.install(version, &in_use, |percent| {
+        is_line_open = percent < 100;
+        match percent {
+            100 => eprintln!("\rUnpacking version {version}…       "),
+            _ => eprint!("\rDownloading version {version}… {percent}%"),
+        }
+    });
+    if is_line_open {
+        eprintln!();
+    }
+    result?;
     println!("ytmcli {version} is installed.");
     Ok(())
 }

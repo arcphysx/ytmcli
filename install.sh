@@ -80,8 +80,11 @@ check_libraries() {
   say "These libraries are missing on this system, and ytmcli does not start without them:"
   say "$missing"
   if has apt-get; then
+    # Newer systems have another name for this one, and some don't know the old one.
+    sound=libasound2
+    if apt-cache show libasound2t64 >/dev/null 2>&1; then sound=libasound2t64; fi
     say "This usually installs all of them:"
-    say "  sudo apt install libnss3 libatk-bridge2.0-0 libcups2 libgbm1 libasound2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libcairo2"
+    say "  sudo apt install libnss3 libatk-bridge2.0-0 libcups2 libgbm1 $sound libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2"
   fi
 }
 
@@ -101,8 +104,9 @@ profile ytmcli $folder/*/engine/ytmcli-engine flags=(unconfined) {
 }"
   say ''
   say "This system blocks the sandbox that protects you from web pages. ytmcli does"
-  say "not start without it. One file, /etc/apparmor.d/ytmcli, allows it for ytmcli"
-  say "alone, also after updates. Creating it needs your administrator password."
+  say "not start without it. One file, /etc/apparmor.d/ytmcli, allows it for programs"
+  say "in ytmcli's folder, also after updates. Other programs that you run could use"
+  say "that folder too. Creating the file needs your administrator password."
   if has sudo && ask "Create it now?"; then
     printf '%s\n' "$profile" | sudo tee /etc/apparmor.d/ytmcli >/dev/null &&
       sudo apparmor_parser -r /etc/apparmor.d/ytmcli && return

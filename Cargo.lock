@@ -2930,10 +2930,21 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
+ "download-cef",
+ "semver",
+ "ureq",
+ "wasm-bindgen-cli-support",
+]
+
+[[package]]
+name = "xtask-bundle"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "cef",
  "plist",
  "semver",
- "wasm-bindgen-cli-support",
 ]
 
 [[package]]
@@ -2964,6 +2975,7 @@ name = "ytmcli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "clap",
  "clap_complete",
  "flate2",

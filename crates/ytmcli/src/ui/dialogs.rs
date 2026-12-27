@@ -97,14 +97,17 @@ impl Canvas<'_> {
                 }
             }
         }
-        let notes = [
-            ("The media keys and the mouse work too.".into(), theme.detail),
-            (format!("ytmcli {VERSION}, made by {AUTHOR}. Not affiliated with YouTube."), theme.muted),
-        ];
-        for (from_bottom, (note, color)) in [3, 2].into_iter().zip(notes) {
-            if inner.height > from_bottom {
-                self.centered(inner, inner.bottom() - from_bottom, &note, self.style(color));
-            }
+        if inner.height > 3 {
+            let note = "The media keys and the mouse work too.";
+            self.centered(inner, inner.bottom() - 3, note, self.style(theme.detail));
+            let (version, credit) = (concat!("ytmcli ", env!("CARGO_PKG_VERSION"), ", "), "made by ");
+            let rest = ". Not affiliated with YouTube.";
+            let width = [version, credit, AUTHOR, rest].map(UnicodeWidthStr::width).iter().sum::<usize>() as u16;
+            let (x, y) = (inner.x + inner.width.saturating_sub(width) / 2, inner.bottom() - 2);
+            let style = self.style(theme.muted);
+            let x = self.text(x, y, inner.width, version, style);
+            let x = self.credit(x, y, credit, style);
+            self.text(x, y, inner.right().saturating_sub(x), rest, style);
         }
     }
 
@@ -131,8 +134,8 @@ impl Canvas<'_> {
         if inner.height >= 13 {
             let is_change = (self.app.focus == 1) != self.app.settings.keychain && self.app.focus < 2;
             let note = match (is_change, sign_in) {
-                (true, true) => "ytmcli restarts for this and opens the sign-in window.",
-                (true, false) => "ytmcli restarts for this, and the music stops.",
+                (true, true) => "This stops the music and opens the sign-in window.",
+                (true, false) => "This stops the music and empties the queue.",
                 (false, true) => "enter opens the sign-in window, esc cancels",
                 (false, false) => "enter keeps it this way, esc cancels",
             };

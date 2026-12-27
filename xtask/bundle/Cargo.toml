@@ -1,0 +1,15 @@
+[package]
+name = "xtask-bundle"
+description = "Puts the engine and Chromium together. `cargo xtask` runs this"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+cef = { workspace = true, features = ["build-util"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+semver = "1"

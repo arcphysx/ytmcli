@@ -10,8 +10,9 @@ pub struct Settings {
     /// Looks up when each line is sung at LRCLIB, which tells LRCLIB the song.
     pub exact_lyrics: bool,
     pub updates: Updates,
-    /// Protects the saved sign-in with a key in the macOS keychain. macOS then
-    /// asks for the user's password whenever a new version wants that key.
+    /// Protects the saved sign-in with a key in the macOS keychain, so that a copy
+    /// of the files is worth nothing. macOS then asks for the user's password
+    /// whenever a new version wants that key.
     pub keychain: bool,
     /// Starts without the animation.
     pub skip_opening: bool,
@@ -27,7 +28,7 @@ pub const PLACES: [(&str, [&str; 2]); 2] = [
     ),
     (
         "macOS keychain",
-        ["Safer against other programs and copied backups, but", "macOS asks for your password after every update."],
+        ["Also protects copied files, such as backups. macOS", "asks for your password after every update."],
     ),
 ];
 

@@ -168,6 +168,39 @@ fn after_an_update_the_old_engine_keeps_its_song() {
 }
 
 #[test]
+fn signing_out_forgets_everything_without_asking_the_page() {
+    let home = Home::new("out");
+    let profile = home.0.join("browser/profile");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(home.0.join("settings.json"), "{}").unwrap();
+    let engine = home.engine(VERSION, RELEASE, true);
+    assert_eq!(text(&home.run(&["logout"])), "You are signed out.\n");
+    assert_eq!(engine.try_iter().collect::<Vec<_>>(), [Command::Quit]);
+    assert!(!home.0.join("browser").exists() && home.0.join("settings.json").exists());
+    assert_eq!(text(&home.run(&["logout"])), "You are not signed in.\n");
+}
+
+/// Even if ytmcli was stopped right after the choice.
+#[test]
+fn a_sign_in_never_stays_where_it_should_not_be() {
+    let home = Home::new("place");
+    let (saved, mark) = (home.0.join("browser/profile/Cookies"), home.0.join("browser/in-keychain"));
+    // Whether the sign-in survives the start of an engine, and lies in the keychain then.
+    let start = |in_keychain: bool| {
+        fs::write(home.0.join("settings.json"), format!("{{\"keychain\":{in_keychain}}}")).unwrap();
+        fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        fs::write(&saved, "").unwrap();
+        assert!(!home.run(&["window"]).status.success());
+        (saved.exists(), mark.exists())
+    };
+    let has_keychain = cfg!(target_os = "macos");
+    assert_eq!(start(false), (true, false));
+    assert_eq!(start(true), (!has_keychain, has_keychain));
+    assert_eq!(start(true), (true, has_keychain));
+    assert_eq!(start(false), (!has_keychain, false));
+}
+
+#[test]
 fn versions_can_be_asked_for() {
     let home = Home::new("version");
     // The installer and the updater compare this.
@@ -177,12 +210,11 @@ fn versions_can_be_asked_for() {
 }
 
 #[test]
-fn shells_learn_the_commands_but_not_the_secret_ones() {
+fn shells_learn_the_commands() {
     let home = Home::new("shells");
     for shell in ["zsh", "bash", "fish"] {
         let rules = text(&home.run(&["completions", shell]));
         assert!(rules.contains("playlist") && rules.contains("uninstall"), "{shell}");
-        assert!(!rules.contains("sign-in") && !rules.contains("sign_in"), "{shell}");
     }
 }
 

@@ -13,6 +13,13 @@ description = "Google or YouTube session cookie, which gives access to the accou
 regex = '''(?:__Secure-[13]P(?:SID(?:TS|CC)?|APISID)|\b(?:SAPISID|APISID|HSID|SSID|SID|LOGIN_INFO))["']?[\s:=,]+(?:["']?value["']?[\s:=]+)?["']?([A-Za-z0-9_\-/.:]{16,})'''
 keywords = ["sid", "login_info"]
 
+# `cargo xtask key` writes it like this, outside of the repository.
+[[rules]]
+id = "ytmcli-signing-key"
+description = "The key that signs ytmcli's releases. Whoever has it can publish updates."
+regex = '''ytmcli-secret-key-([0-9a-f]{64})'''
+keywords = ["ytmcli-secret-key"]
+
 [[rules]]
 id = "google-sapisidhash"
 description = "Google SAPISIDHASH authorization header."

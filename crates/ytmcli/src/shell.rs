@@ -11,6 +11,7 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::{self, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 use ytmcli_protocol::paths;
@@ -166,7 +167,13 @@ fn write(file: &Path, text: &str) -> io::Result<()> {
     let mut name = file.file_name().unwrap_or_default().to_owned();
     name.push(format!(".ytmcli-{}", std::process::id()));
     let draft = file.with_file_name(name);
-    let written = fs::write(&draft, text)
+    // The file may hold secrets, so nobody else can read the draft at any time.
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&draft)
+        .and_then(|mut draft| draft.write_all(text.as_bytes()))
         .and_then(|()| fs::set_permissions(&draft, fs::metadata(&file)?.permissions()))
         .and_then(|()| fs::rename(&draft, &file));
     if written.is_err() {
@@ -193,6 +200,7 @@ fn without_lines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn the_lines_go_in_once_and_come_out_again() {
@@ -216,12 +224,14 @@ mod tests {
         fs::create_dir_all(folder.join("dotfiles")).unwrap();
         let (real, link) = (folder.join("dotfiles/zshrc"), folder.join(".zshrc"));
         fs::write(&real, "alias a=b\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         write(&link, &join("alias a=b\n", &Shell::Zsh.lines())).unwrap();
         assert!(link.is_symlink() && fs::read_to_string(&real).unwrap().contains(START));
         assert!(changed_files(&folder).contains(&link));
         clean(&link).unwrap();
         assert_eq!(fs::read_to_string(&real).unwrap(), "alias a=b\n");
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
         assert_eq!(fs::read_dir(folder.join("dotfiles")).unwrap().count(), 1);
 
         // A file that only ytm has written goes away as a whole.

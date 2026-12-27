@@ -54,16 +54,6 @@ impl state::Browser for Host {
         on_main_thread(|| window::open(MUSIC_URL));
     }
 
-    fn sign_out(&self) {
-        let Some(browser) = self.player() else { return };
-        on_main_thread(move || {
-            let mut done = SignedOut::new(browser);
-            if let Some(cookies) = cookie_manager_get_global_manager(None) {
-                cookies.delete_cookies(None, None, Some(&mut done));
-            }
-        });
-    }
-
     fn quit(&self) {
         let browsers = {
             let mut open = self.open();
@@ -78,20 +68,6 @@ impl state::Browser for Host {
             // The message loop ends once the last browser has closed.
             hosts.iter().for_each(|host| host.close_browser(1));
         });
-    }
-}
-
-wrap_delete_cookies_callback! {
-    struct SignedOut {
-        player: Browser,
-    }
-
-    impl DeleteCookiesCallback {
-        fn on_complete(&self, _deleted: i32) {
-            if let Some(frame) = self.player.main_frame() {
-                frame.load_url(Some(&MUSIC_URL.into()));
-            }
-        }
     }
 }
 

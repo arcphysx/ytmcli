@@ -41,9 +41,6 @@ use ytmcli_protocol::Command;
     after_help = "Made by Arcphysx. Not affiliated with YouTube or Google."
 )]
 struct Arguments {
-    /// Opens the sign-in window right away. ytmcli starts itself like this.
-    #[arg(long, hide = true)]
-    sign_in: bool,
     #[command(subcommand)]
     task: Option<Task>,
 }
@@ -140,7 +137,7 @@ fn main() -> ExitCode {
 }
 
 fn run(arguments: Arguments) -> Result<()> {
-    let Some(task) = arguments.task else { return full_screen(arguments.sign_in) };
+    let Some(task) = arguments.task else { return full_screen() };
     match task {
         Task::Play { query } => commands::play(&query.join(" ")),
         Task::Pause => commands::send(Command::Pause),
@@ -171,10 +168,10 @@ fn run(arguments: Arguments) -> Result<()> {
     }
 }
 
-fn full_screen(sign_in: bool) -> Result<()> {
+fn full_screen() -> Result<()> {
     ensure!(stdin().is_terminal() && stdout().is_terminal(), "the player needs a terminal. See `ytm --help`");
     let installation = Installation::find();
-    if let Some(message) = tui::run(installation, sign_in)? {
+    if let Some(message) = tui::run(installation)? {
         println!("{message}");
     }
     Ok(())

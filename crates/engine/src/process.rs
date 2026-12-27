@@ -13,6 +13,10 @@ use cef::{
 use std::sync::Arc;
 use ytmcli_protocol::paths;
 
+/// The only switches that Chromium gets from the engine's own command line. With
+/// others, such as those for debugging, any program could read the user's session.
+const SWITCHES: [&str; 2] = ["use-mock-keychain", "mute-audio"];
+
 /// Both sides of the bridge between page and engine must use the same names.
 pub fn bridge_config() -> MessageRouterConfig {
     MessageRouterConfig {
@@ -55,6 +59,7 @@ pub fn run_browser() -> anyhow::Result<()> {
     let browser = paths::browser()?;
     let settings = Settings {
         windowless_rendering_enabled: 1,
+        command_line_args_disabled: 1,
         root_cache_path: path_string(&browser),
         cache_path: path_string(&browser.join("profile")),
         log_file: path_string(&home.join("browser.log")),
@@ -134,6 +139,11 @@ wrap_app! {
                     Some(&"autoplay-policy".into()),
                     Some(&"no-user-gesture-required".into()),
                 );
+                for name in SWITCHES {
+                    if std::env::args().any(|argument| argument.strip_prefix("--") == Some(name)) {
+                        command_line.append_switch(Some(&name.into()));
+                    }
+                }
             }
         }
 

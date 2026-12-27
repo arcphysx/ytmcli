@@ -63,7 +63,7 @@ pub async fn run(command: Command) -> Result<Reply, String> {
         Command::PlayQueueItem(at) => play_queue_item(at)?,
         Command::Lyrics(id) => return lyrics(&id).await,
         Command::Meter(on) => crate::bridge::set_meter(on),
-        Command::Status | Command::Queue | Command::SignIn | Command::SignOut | Command::ShowWindow | Command::Quit => {
+        Command::Status | Command::Queue | Command::SignIn | Command::ShowWindow | Command::Quit => {
             return Err("the engine handles this command itself".into());
         }
     }

@@ -132,7 +132,6 @@ pub enum Command {
     Meter(bool),
     /// Opens the browser window on Google's sign-in page.
     SignIn,
-    SignOut,
     /// Opens the browser window on YouTube Music itself.
     ShowWindow,
     Quit,

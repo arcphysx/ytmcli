@@ -1,0 +1,4 @@
+# The public half of the key that signs releases. ytmcli only installs updates
+# that this key has signed. `cargo xtask key` made it, and `cargo xtask publish`
+# uses the secret half, which never leaves the author's computer.
+c190164c8ee751dd8721518ee24a8985bcdbd75cbca1693b65405a2cd9dc05ef

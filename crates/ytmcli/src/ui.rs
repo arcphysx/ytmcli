@@ -15,7 +15,7 @@ use ratatui::{
     Frame,
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
     widgets::{Block, BorderType, Widget},
 };
@@ -160,6 +160,14 @@ impl Canvas<'_> {
         self.text(x, y, area.width, line, Style::new().bg(face).bold());
         self.target(area, TargetKind::Button(action));
         area.right()
+    }
+
+    /// Names the author. A click leads to the project's page.
+    fn credit(&mut self, x: u16, y: u16, words: &str, style: Style) -> u16 {
+        let area = Rect { x, y, width: (words.width() + AUTHOR.width()) as u16, height: 1 };
+        let style = if self.is_hovered(area) { self.style(self.theme.accent).bold() } else { style };
+        self.target(area, TargetKind::Button(Action::OpenProject));
+        self.text(x, y, area.width, Line::from(vec![Span::raw(words), Span::raw(AUTHOR).underlined()]), style)
     }
 
     fn spinner(&self) -> &'static str {
@@ -382,12 +390,11 @@ impl Canvas<'_> {
             self.small_logo(left, top);
         }
         self.centered(area, top + 4, HINT, self.style(self.theme.muted));
-        self.centered(
-            area,
-            top + 6,
-            &format!("made by {AUTHOR}  ·  v{}", env!("CARGO_PKG_VERSION")),
-            self.style(self.theme.detail).add_modifier(Modifier::DIM),
-        );
+        let (words, version) = ("made by ", concat!("  ·  v", env!("CARGO_PKG_VERSION")));
+        let style = self.style(self.theme.detail).add_modifier(Modifier::DIM);
+        let width = (words.width() + AUTHOR.width() + version.width()) as u16;
+        let x = self.credit(area.x + area.width.saturating_sub(width) / 2, top + 6, words, style);
+        self.text(x, top + 6, area.right() - x, version, style);
     }
 
     /// The name in three rows.

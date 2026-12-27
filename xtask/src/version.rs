@@ -26,6 +26,8 @@ pub fn set(root: &Path, wanted: &str) -> Result<()> {
     println!("  git commit -am \"Release {new}\"");
     println!("  git tag v{new}");
     println!("  git push origin HEAD v{new}");
+    println!("\nGitHub then builds a draft, which takes a while. Sign and publish it with:\n");
+    println!("  cargo xtask publish");
     Ok(())
 }
 

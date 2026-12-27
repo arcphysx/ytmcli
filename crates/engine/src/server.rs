@@ -80,7 +80,6 @@ mod tests {
         fn send_to_page(&self, _: Request) {}
         fn sign_in(&self) {}
         fn show_window(&self) {}
-        fn sign_out(&self) {}
         fn quit(&self) {}
     }
 

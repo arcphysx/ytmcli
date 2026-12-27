@@ -45,9 +45,10 @@ impl Canvas<'_> {
         let area = Rect { height, ..area };
         let brand = self.style(self.theme.muted).add_modifier(Modifier::DIM);
         let inner = self.panel(area, Line::styled(" STEREO CASSETTE DECK ", brand));
-        let maker = format!(" by {AUTHOR} ");
-        let width = maker.len() as u16;
-        self.text(area.right() - width - 2, area.y, width, maker, brand);
+        let width = AUTHOR.len() as u16 + 5;
+        let x = self.text(area.right() - width - 2, area.y, 1, " ", brand);
+        let x = self.credit(x, area.y, "by ", brand);
+        self.text(x, area.y, 1, " ", brand);
         let inner = Rect { x: inner.x + 1, width: inner.width - 2, ..inner };
         if let Some(size) = size {
             self.bay(inner.x, inner.y, size);

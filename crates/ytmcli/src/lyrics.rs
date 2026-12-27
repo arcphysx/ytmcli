@@ -12,6 +12,10 @@ use ytmcli_protocol::{Lyrics, clean_text};
 const LRCLIB: &str = "https://lrclib.net";
 /// Another recording of the same song usually has another length.
 const LENGTH_TOLERANCE: f64 = 3.0;
+/// More than any song has. Everybody can add to LRCLIB, so nothing there may
+/// slow the player down.
+const LINES: usize = 1000;
+const LETTERS: usize = 300;
 
 /// What LRCLIB needs to know about a song.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,12 +50,13 @@ impl Words {
     /// some music before the first and after the last one.
     pub fn estimated(lyrics: &Lyrics, length: f64) -> Self {
         let margin = (length * 0.07).clamp(2.0, 18.0).min(length / 4.0);
+        let texts: Vec<_> = lyrics.lines.iter().take(LINES).map(|text| shortened(text)).collect();
         let weigh = |text: &String| if text.is_empty() { 1.0 } else { 2.0 + text.chars().count() as f64 / 10.0 };
-        let total: f64 = lyrics.lines.iter().map(weigh).sum::<f64>().max(1.0);
+        let total: f64 = texts.iter().map(weigh).sum::<f64>().max(1.0);
         let mut start = margin;
-        let lines = lyrics.lines.iter().map(|text| {
-            let end = start + (length - 2.0 * margin) * weigh(text) / total;
-            let line = Line { start, end, text: text.clone() };
+        let lines = texts.into_iter().map(|text| {
+            let end = start + (length - 2.0 * margin) * weigh(&text) / total;
+            let line = Line { start, end, text };
             start = end;
             line
         });
@@ -74,18 +79,26 @@ impl Words {
     }
 }
 
+fn shortened(text: &str) -> String {
+    text.chars().take(LETTERS).collect()
+}
+
 /// Reads LRC text such as `[01:23.45] Words`. A line may have several times.
 fn parse_lrc(text: &str) -> Timing {
     let mut timing = Timing::new();
-    for line in text.lines() {
+    // Lines may come in any order, but the first ones are as good as others.
+    for line in text.lines().take(2 * LINES) {
         let mut rest = line.trim();
         let mut starts = Vec::new();
-        while let Some((tag, after)) = rest.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+        while timing.len() + starts.len() < LINES
+            && let Some((tag, after)) = rest.strip_prefix('[').and_then(|rest| rest.split_once(']'))
+        {
             let Some(start) = parse_time(tag) else { break };
             starts.push(start);
             rest = after.trim_start();
         }
-        timing.extend(starts.into_iter().map(|start| (start, clean_text(rest))));
+        let words = clean_text(&shortened(rest));
+        timing.extend(starts.into_iter().map(|start| (start, words.clone())));
     }
     timing.sort_by(|a, b| a.0.total_cmp(&b.0));
     timing
@@ -162,6 +175,21 @@ mod tests {
             parse_lrc("[ar:Someone]\n[00:12.50] One\n[01:02.00][00:20.00] Twice\n[00:30.00]\nno time\n[00:99.00] odd");
         let expected = [(12.5, "One"), (20.0, "Twice"), (30.0, ""), (62.0, "Twice")];
         assert_eq!(timing, expected.map(|(start, text)| (start, text.to_owned())));
+    }
+
+    #[test]
+    fn huge_lyrics_are_cut_short() {
+        let word = "la".repeat(1 << 19);
+        let tags = "[00:01.00]".repeat(1 << 16);
+        for text in [format!("{tags}{word}"), format!("[00:01.00]{word}\n").repeat(3), "[00:01.00]a\n".repeat(1 << 16)]
+        {
+            let timing = parse_lrc(&text);
+            assert!((3..=LINES).contains(&timing.len()) && timing.iter().all(|(_, text)| text.len() <= LETTERS));
+        }
+        let lyrics = Lyrics { lines: vec![word; 3000], source: String::new() };
+        let words = Words::estimated(&lyrics, 200.0);
+        assert!(words.lines.len() == LINES && words.lines[0].text.len() == LETTERS);
+        assert!(words.lines[LINES - 1].end < 200.0);
     }
 
     #[test]

@@ -334,24 +334,25 @@ fn scatter(number: u32) -> u32 {
 
 /// Splits a text into parts that fit, at spaces where possible.
 fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut rows = vec![String::new()];
+    let mut rows = Vec::new();
+    let (mut row, mut used) = (String::new(), 0);
     for word in text.split_inclusive(' ') {
-        let row = rows.last_mut().expect("there is always a row");
-        if row.width() + word.trim_end().width() <= width {
-            row.push_str(word);
-            continue;
-        }
-        if !row.is_empty() {
-            rows.push(String::new());
+        if used + word.trim_end().width() > width && !row.is_empty() {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
         }
         for character in word.chars() {
-            let row = rows.last_mut().expect("there is always a row");
-            if row.width() + character.width().unwrap_or_default() > width {
-                rows.push(String::new());
+            let size = character.width().unwrap_or_default();
+            // The space after a word may stick out, because nobody sees it.
+            if used + size > width && character != ' ' {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
             }
-            rows.last_mut().expect("there is always a row").push(character);
+            row.push(character);
+            used += size;
         }
     }
+    rows.push(row);
     rows
 }
 

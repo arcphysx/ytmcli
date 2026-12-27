@@ -5,6 +5,7 @@ use super::{
     AUTHOR, Canvas, LETTER_GAP, SMALL_LETTERS,
     pixels::{self, Light, Pixels, between, color, light, plus, times},
 };
+use crate::app::{Action, TargetKind};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -67,7 +68,7 @@ impl Logo {
         let row = (y * 5.0) as usize;
         match SMALL_LETTERS[letter][row / 2].chars().nth(column) {
             Some('█') => true,
-            Some('▀') => row % 2 == 0,
+            Some('▀') => row.is_multiple_of(2),
             Some('▄') => row % 2 == 1,
             _ => false,
         }
@@ -134,7 +135,10 @@ impl Canvas<'_> {
         self.tube(&mut picture, time);
         let mut screen = Buffer::empty(area);
         picture.draw(&mut screen, area, None);
-        self.titles(&mut screen, area, &scene, time, 1.0 - gone * 4.0);
+        let credit = self.titles(&mut screen, area, &scene, time, 1.0 - gone * 4.0);
+        if let Some(credit) = credit.filter(|_| gone == 0.0) {
+            self.target(credit, TargetKind::Button(Action::OpenProject));
+        }
 
         // The player shows through at the horizon first.
         let (_, horizon) = scene.rows();
@@ -333,9 +337,10 @@ impl Canvas<'_> {
     }
 
     /// Everything that is written in ordinary letters. `strength` goes from 0 to 1.
-    fn titles(&self, screen: &mut Buffer, area: Rect, scene: &Scene, time: f64, strength: f64) {
+    /// Returns where the author is named.
+    fn titles(&self, screen: &mut Buffer, area: Rect, scene: &Scene, time: f64, strength: f64) -> Option<Rect> {
         if strength <= 0.0 {
-            return;
+            return None;
         }
         let theme = self.theme;
         let mut write = |x: u16, y: u16, text: &str, color: Color| write(screen, (x, y), text, light(color), strength);
@@ -355,10 +360,14 @@ impl Canvas<'_> {
         let row = (horizon + 2).max(below_logo + 1).min(area.height.saturating_sub(3));
         let shown: String = tagline.chars().take(typed).collect();
         write(centered(tagline), area.y + row, &shown, theme.text);
-        if time > 1.7 && row + 2 < area.height - 1 {
-            let credit = format!("by {AUTHOR}  ·  v{VERSION}");
-            write(centered(&credit), area.y + row + 2, &credit, theme.detail);
-        }
+        let credit = (time > 1.7 && row + 2 < area.height - 1).then(|| {
+            let (name, version) = (format!("by {AUTHOR}"), format!("  ·  v{VERSION}"));
+            let (x, y, width) = (centered(&format!("{name}{version}")), area.y + row + 2, name.width() as u16);
+            let place = Rect { x, y, width, height: 1 };
+            write(x + width, y, &version, theme.detail);
+            write(x, y, &name, if self.is_hovered(place) { theme.display } else { theme.detail });
+            place
+        });
         if time > 0.9 {
             let (lamp, state) = match self.app.session {
                 Session::Loading => (if blink { theme.display } else { theme.line }, "TUNING IN"),
@@ -370,6 +379,11 @@ impl Canvas<'_> {
             write(area.x + 5, bottom, state, theme.text);
             write(from_right(HINT), bottom, HINT, theme.muted);
         }
+        if let Some(credit) = credit {
+            let name = Rect { x: credit.x + 3, width: credit.width - 3, ..credit };
+            screen.set_style(name, Style::new().underlined());
+        }
+        credit
     }
 }
 

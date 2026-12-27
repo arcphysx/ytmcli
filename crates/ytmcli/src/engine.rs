@@ -23,6 +23,8 @@ const RELEASE: &str = env!("CARGO_PKG_VERSION");
 /// Whether the system asks before a program may use another one's saved keys.
 pub const HAS_KEYCHAIN: bool = cfg!(target_os = "macos");
 const KEYCHAIN_HINT: &str = ". If macOS asks for your password, choose Always Allow";
+/// Lies in the browser's folder if the keychain protects the sign-in there.
+const KEYCHAIN_MARK: &str = "in-keychain";
 const START_LIMIT: Duration = Duration::from_secs(20);
 const QUIT_LIMIT: Duration = Duration::from_secs(10);
 /// Longer than the page module takes to give up on anything.
@@ -181,12 +183,31 @@ impl Engine {
     }
 }
 
-/// Stops the engine and forgets everything in its browser. The next one starts
-/// afresh, with the sign-in kept wherever the settings say.
-pub fn start_over() -> Result<()> {
+/// Stops the engine and forgets everything in its browser, most of all the
+/// sign-in. Nothing in there needs to be readable for that, or even online.
+pub fn forget() -> Result<()> {
     stop()?;
+    clear_browser()
+}
+
+fn clear_browser() -> Result<()> {
     for folder in [Some(paths::browser()?), paths::cache()?].into_iter().flatten() {
         remove_folder(&folder).context("cannot remove the old sign-in")?;
+    }
+    Ok(())
+}
+
+/// Makes sure that the browser's folder has the protection that the settings ask
+/// for. A sign-in from before that choice must not stay behind without it.
+fn protect_browser(in_keychain: bool) -> Result<()> {
+    let folder = paths::browser()?;
+    let mark = folder.join(KEYCHAIN_MARK);
+    if folder.exists() && mark.exists() != in_keychain {
+        clear_browser()?;
+    }
+    if in_keychain && !mark.exists() {
+        fs::create_dir_all(&folder)?;
+        File::create(mark)?;
     }
     Ok(())
 }
@@ -227,8 +248,10 @@ fn launch() -> Result<Child> {
     let program = program()?;
     paths::create_home().context("cannot create ytmcli's folder")?;
     let log = File::create(paths::log()?).context("cannot write the engine's log")?;
+    let in_keychain = HAS_KEYCHAIN && Settings::load().keychain;
+    protect_browser(in_keychain).context("cannot prepare the browser's folder")?;
     let mut command = std::process::Command::new(&program);
-    if HAS_KEYCHAIN && !Settings::load().keychain {
+    if HAS_KEYCHAIN && !in_keychain {
         // Chromium's way to leave the keychain alone.
         command.arg("--use-mock-keychain");
     }

@@ -1,7 +1,7 @@
 //! Runs the full-screen player: connects keys, mouse, engine and screen.
 
 use crate::{
-    app::{App, Exit, Job, News},
+    app::{App, Exit, Job, News, PROJECT},
     engine::{self, Commands, Engine},
     lyrics,
     settings::Settings,
@@ -18,12 +18,11 @@ use ratatui::{
     },
 };
 use std::{
-    env,
     io::stdout,
     os::unix::process::CommandExt,
-    process,
+    process::{self, Stdio},
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use ytmcli_protocol::{Command, EngineMessage};
@@ -36,18 +35,16 @@ const IDLE: Duration = Duration::from_secs(60);
 
 enum Event {
     Terminal(event::Event),
-    Connected(Result<Engine>),
-    Engine(EngineMessage),
-    EngineGone,
+    /// These carry the number of their engine, because one can follow another.
+    Connected(u32, Result<Engine>),
+    Engine(u32, EngineMessage),
+    EngineGone(u32),
     News(News),
 }
 
 /// Returns a last message for the user, if there is one.
-pub fn run(installation: Option<Installation>, sign_in: bool) -> Result<Option<&'static str>> {
+pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
     let (send, events) = channel();
-    let starting = send.clone();
-    // The screen opens at once and shows something while the engine starts.
-    thread::spawn(move || drop(starting.send(Event::Connected(Engine::start()))));
     let terminal_events = send.clone();
     thread::spawn(move || {
         while let Ok(event) = event::read() {
@@ -57,11 +54,13 @@ pub fn run(installation: Option<Installation>, sign_in: bool) -> Result<Option<&
         }
     });
 
-    let mut workshop = Workshop { send, installation, engine: None, engine_release: String::new() };
+    let mut workshop =
+        Workshop { send, installation, number: 0, starting: None, engine: None, engine_release: String::new() };
+    // The screen opens at once and shows something while the engine starts.
+    workshop.start_engine(false);
     let mut screen = Screen::open()?;
     let mut app = App::new(Instant::now(), Settings::load(), workshop.installation.is_some());
-    app.signs_in = sign_in;
-    if !sign_in && !app.settings.skip_opening {
+    if !app.settings.skip_opening {
         app.open();
     }
     let is_connected = play_until_exit(&mut screen.0, &mut app, &events, &mut workshop)?;
@@ -69,10 +68,9 @@ pub fn run(installation: Option<Installation>, sign_in: bool) -> Result<Option<&
     if !is_connected {
         return Ok(Some("The player engine has stopped."));
     }
-    if app.exit != Some(Exit::Detach) {
-        // Whoever leaves at once must not leave a starting engine behind.
-        workshop.wait_for_engine(&events)?;
-    }
+    // Whoever leaves at once must not leave a starting engine behind, or half of
+    // what was to be forgotten.
+    workshop.wait_for_engine(&events)?;
     match app.exit {
         Some(Exit::Detach) => Ok(Some("The music keeps playing. `ytm` brings this screen back, `ytm quit` stops it.")),
         Some(Exit::Restart) => match workshop.installation {
@@ -80,14 +78,6 @@ pub fn run(installation: Option<Installation>, sign_in: bool) -> Result<Option<&
             Some(installation) => Err(process::Command::new(installation.program()).exec().into()),
             None => Ok(None),
         },
-        Some(Exit::StartOver { sign_in }) => {
-            engine::start_over()?;
-            let program = match workshop.installation {
-                Some(installation) => installation.program(),
-                None => env::current_exe()?,
-            };
-            Err(process::Command::new(program).args(sign_in.then_some("--sign-in")).exec().into())
-        }
         _ => {
             if let Some(engine) = &mut workshop.engine {
                 engine.send(Command::Quit)?;
@@ -137,12 +127,14 @@ fn play_until_exit(
                     // Keys and clicks show their effect at once.
                     next_frame = app.now;
                 }
-                Event::Connected(engine) => {
+                Event::Connected(number, engine) if number == workshop.number => {
                     workshop.connect(engine?)?;
-                    app.has_engine = true;
+                    app.connected();
                 }
-                Event::Engine(message) => app.engine_message(message),
-                Event::EngineGone => return Ok(false),
+                Event::Engine(number, message) if number == workshop.number => app.engine_message(message),
+                Event::EngineGone(number) if number == workshop.number => return Ok(false),
+                // From an engine that had to go.
+                Event::Connected(..) | Event::Engine(..) | Event::EngineGone(_) => {}
                 Event::News(news) => app.news(news),
             }
             event = events.try_recv().ok();
@@ -153,7 +145,8 @@ fn play_until_exit(
         {
             return Ok(false);
         }
-        for job in std::mem::take(&mut app.jobs) {
+        while !app.jobs.is_empty() {
+            let job = app.jobs.remove(0);
             workshop.start(app, job);
         }
     }
@@ -164,6 +157,9 @@ fn play_until_exit(
 struct Workshop {
     send: Sender<Event>,
     installation: Option<Installation>,
+    /// How many engines there have been.
+    number: u32,
+    starting: Option<JoinHandle<()>>,
     /// `None` while the engine is still starting.
     engine: Option<Commands>,
     /// The version of the running engine.
@@ -171,17 +167,32 @@ struct Workshop {
 }
 
 impl Workshop {
+    /// Connects to the engine in the background. A fresh one knows nothing from before.
+    fn start_engine(&mut self, is_fresh: bool) {
+        self.number += 1;
+        self.engine = None;
+        let (number, send, earlier) = (self.number, self.send.clone(), self.starting.take());
+        self.starting = Some(thread::spawn(move || {
+            // An engine that is just starting could still write what has to go.
+            if let Some(earlier) = earlier {
+                let _ = earlier.join();
+            }
+            let cleared = if is_fresh { engine::forget() } else { Ok(()) };
+            let _ = send.send(Event::Connected(number, cleared.and_then(|()| Engine::start())));
+        }));
+    }
+
     fn connect(&mut self, engine: Engine) -> Result<()> {
         engine.wait_forever()?;
         let Engine { mut commands, mut messages, release } = engine;
-        let events = self.send.clone();
+        let (number, events) = (self.number, self.send.clone());
         thread::spawn(move || {
             while let Ok(Some(message)) = messages.next() {
-                if events.send(Event::Engine(message)).is_err() {
+                if events.send(Event::Engine(number, message)).is_err() {
                     return;
                 }
             }
-            let _ = events.send(Event::EngineGone);
+            let _ = events.send(Event::EngineGone(number));
         });
         // The level meter moves with the real sound.
         commands.send(Command::Meter(true))?;
@@ -191,14 +202,16 @@ impl Workshop {
 
     fn wait_for_engine(&mut self, events: &Receiver<Event>) -> Result<()> {
         while self.engine.is_none() {
-            if let Event::Connected(engine) = events.recv()? {
+            if let Event::Connected(number, engine) = events.recv()?
+                && number == self.number
+            {
                 self.connect(engine?)?;
             }
         }
         Ok(())
     }
 
-    fn start(&self, app: &mut App, job: Job) {
+    fn start(&mut self, app: &mut App, job: Job) {
         let send = self.send.clone();
         let report = move |news| drop(send.send(Event::News(news)));
         match job {
@@ -227,8 +240,31 @@ impl Workshop {
                     report(News::Installed(result.map(|()| version)));
                 });
             }
+            Job::StartOver => {
+                app.disconnected();
+                self.start_engine(true);
+            }
+            Job::OpenProject => drop(thread::spawn(move || {
+                if !show_in_browser(PROJECT) {
+                    report(News::NotOpened);
+                }
+            })),
         }
     }
+}
+
+/// Opens an address in the user's own browser. Returns whether that worked.
+fn show_in_browser(address: &str) -> bool {
+    let program = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+    process::Command::new(program)
+        .arg(address)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // The browser may belong to this program from now on, but not to this terminal.
+        .process_group(0)
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// The terminal in full-screen mode. Dropping it restores the terminal.

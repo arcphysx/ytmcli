@@ -4,14 +4,15 @@ description = "Builds, packages and versions ytmcli: `cargo xtask build`"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]
 anyhow.workspace = true
-cef = { workspace = true, features = ["build-util"] }
+aws-lc-rs.workspace = true
+# Must match the version that cef-dll-sys uses.
+download-cef = "3.0.1"
 semver = "1"
+ureq = "3"
 # Must match the wasm-bindgen version in crates/page.
 wasm-bindgen-cli-support = "=0.2.131"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-plist = "1"

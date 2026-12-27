@@ -30,6 +30,7 @@ const OPENING: Duration = Duration::from_millis(2900);
 const CLOSING: Duration = Duration::from_millis(1000);
 /// The same for those who are in a hurry.
 const SKIPPING: Duration = Duration::from_millis(500);
+pub const PROJECT: &str = env!("CARGO_PKG_REPOSITORY");
 const UPDATE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long "Later" lasts, in seconds.
 const LATER: u64 = 24 * 60 * 60;
@@ -96,6 +97,8 @@ pub enum Action {
     Install,
     Later,
     AlwaysInstall,
+    /// Shows where ytmcli comes from, in the user's own browser.
+    OpenProject,
     Close,
     /// Stops the music and leaves.
     Quit,
@@ -152,16 +155,24 @@ pub enum Job {
     FindTiming(Song),
     CheckForUpdate,
     Install(String),
+    /// Replaces the engine by one that knows nothing, not even an account.
+    StartOver,
+    OpenProject,
 }
 
 /// What came out of a [`Job`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
-    Timing { song: String, result: Result<Option<Timing>, String> },
+    Timing {
+        song: String,
+        result: Result<Option<Timing>, String>,
+    },
     Newest(Result<Option<String>, String>),
     Downloaded(u8),
     Installed(Result<String, String>),
     NotSaved(String),
+    /// Nothing can show the project's page.
+    NotOpened,
 }
 
 /// A scrollable list with one selected row.
@@ -219,10 +230,6 @@ pub enum Exit {
     Detach,
     /// Continues in the version that was just installed.
     Restart,
-    /// Continues with an empty browser, and signs in there if that is wanted.
-    StartOver {
-        sign_in: bool,
-    },
 }
 
 pub struct Notice {
@@ -242,13 +249,13 @@ pub struct App {
     started: Instant,
     opening: Option<Opening>,
     /// The opening lasts at least until then.
-    pub has_engine: bool,
+    has_engine: bool,
     pub tab: Tab,
     pub session: Session,
     loading_since: Instant,
     is_signing_out: bool,
     /// Opens the sign-in window as soon as YouTube Music has loaded.
-    pub signs_in: bool,
+    signs_in: bool,
     /// Whether this system has a keychain to choose.
     pub has_keychain: bool,
     pub player: Player,
@@ -455,6 +462,30 @@ impl App {
 
     // ---- From the engine ----
 
+    pub fn connected(&mut self) {
+        self.has_engine = true;
+        if std::mem::take(&mut self.is_signing_out) {
+            self.tell("You are signed out.");
+        }
+    }
+
+    /// The engine makes room for a new one. Everything that came from the old one goes.
+    pub fn disconnected(&mut self) {
+        self.has_engine = false;
+        (self.session, self.loading_since) = (Session::Loading, self.now);
+        (self.player, self.player_since) = (Player::default(), self.now);
+        (self.queue, self.current) = (List::default(), None);
+        (self.results, self.searched) = (List::default(), None);
+        (self.playlists, self.open) = (None, None);
+        self.input.clear();
+        self.songbook.turn_to("");
+        self.motion.load("");
+        self.motion.turn_page();
+        self.outbox.clear();
+        self.purposes.clear();
+        self.pending.clear();
+    }
+
     pub fn engine_message(&mut self, message: EngineMessage) {
         match message {
             EngineMessage::Hello { .. } => {}
@@ -511,9 +542,6 @@ impl App {
             if self.overlay == Some(Overlay::SignOut) {
                 self.overlay = None;
             }
-        }
-        if session == Session::SignedOut && std::mem::take(&mut self.is_signing_out) {
-            self.tell("You are signed out.");
         }
         if session == Session::SignedOut && std::mem::take(&mut self.signs_in) {
             self.send(Command::SignIn, Purpose::Other);
@@ -652,12 +680,15 @@ impl App {
                 self.warn(format!("The update failed: {}", clean_text(&reason)));
             }
             News::NotSaved(reason) => {
-                if let Some(Exit::StartOver { .. }) = self.exit {
-                    self.exit = None;
+                // Without the choice on the disk, a new engine would not know it.
+                if !self.is_signing_out && self.jobs.contains(&Job::StartOver) {
+                    self.jobs.retain(|job| *job != Job::StartOver);
                     self.settings.keychain = !self.settings.keychain;
+                    self.signs_in = false;
                 }
                 self.warn(format!("Your settings can't be saved: {reason}"));
             }
+            News::NotOpened => self.warn(format!("No browser has opened. The address is {PROJECT}")),
         }
     }
 
@@ -863,10 +894,10 @@ impl App {
     fn mouse(&mut self, mouse: MouseEvent) {
         let at = Position::new(mouse.column, mouse.row);
         self.mouse = Some(at);
-        if matches!(mouse.kind, MouseEventKind::Down(_)) && self.skip_opening() {
+        let target = self.targets.iter().rev().find(|target| target.area.contains(at)).copied();
+        if matches!(mouse.kind, MouseEventKind::Down(_)) && target.is_none() && self.skip_opening() {
             return;
         }
-        let target = self.targets.iter().rev().find(|target| target.area.contains(at)).copied();
         let share = |area: Rect| f64::from(at.x - area.x) / f64::from(area.width.max(2) - 1);
         match (mouse.kind, target.map(|target| (target.kind, target.area))) {
             (MouseEventKind::ScrollUp, Some((TargetKind::Volume, _))) => self.act(Action::VolumeBy(VOLUME_STEP)),
@@ -987,21 +1018,24 @@ impl App {
                 let sign_in = self.overlay.take() == Some(Overlay::Keychain { sign_in: true });
                 if in_keychain != self.settings.keychain {
                     self.settings.keychain = in_keychain;
-                    self.jobs.push(Job::SaveSettings);
-                    self.exit = Some(Exit::StartOver { sign_in });
+                    self.signs_in = sign_in;
+                    self.jobs.extend([Job::SaveSettings, Job::StartOver]);
+                    self.tell("Preparing the new place for your sign-in…");
                 } else if sign_in && self.session == Session::SignedOut {
                     simple(self, Command::SignIn);
                 }
             }
-            Action::AskSignOut if matches!(self.session, Session::SignedIn { .. }) => {
-                self.open_overlay(Overlay::SignOut);
+            Action::AskSignOut if self.session == Session::SignedOut => {
+                self.tell("You are not signed in. Press i to sign in.");
             }
-            Action::AskSignOut => self.tell("You are not signed in. Press i to sign in."),
+            // In every other state there may be an account to forget, even offline.
+            Action::AskSignOut => self.open_overlay(Overlay::SignOut),
             Action::SignOut => {
                 self.overlay = None;
                 self.is_signing_out = true;
+                self.signs_in = false;
+                self.jobs.push(Job::StartOver);
                 self.tell("Signing out…");
-                simple(self, Command::SignOut);
             }
             Action::OpenWindow => simple(self, Command::ShowWindow),
             Action::Help => self.open_overlay(Overlay::Help),
@@ -1046,6 +1080,10 @@ impl App {
                     _ => Updates::Automatic,
                 };
                 self.jobs.push(Job::SaveSettings);
+            }
+            Action::OpenProject => {
+                self.jobs.push(Job::OpenProject);
+                self.tell("Opening ytmcli on GitHub in your browser…");
             }
             Action::Close => self.overlay = None,
             Action::Quit => self.exit = Some(Exit::Quit),
@@ -1502,10 +1540,43 @@ mod tests {
         stage.typed("o");
         // Nothing behind the question reacts.
         assert_eq!(stage.typed("sr "), []);
-        assert_eq!(stage.press(KeyCode::Enter), [Command::SignOut]);
-        stage.app.engine_message(EngineMessage::Session(Session::Loading));
-        stage.app.engine_message(EngineMessage::Session(Session::SignedOut));
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        assert_eq!(stage.press(KeyCode::Enter), []);
+        assert_eq!(std::mem::take(&mut stage.app.jobs), [Job::StartOver]);
+        assert!(stage.screen().contains("Signing out…"));
+
+        // Nothing of the account stays on the screen.
+        stage.app.disconnected();
+        stage.wait(Duration::from_secs(2));
+        let screen = stage.screen();
+        assert!(stage.app.player.track.is_none() && !screen.contains("Song 0") && screen.contains("TUNING IN"));
+        stage.app.connected();
         assert!(stage.screen().contains("You are signed out."));
+    }
+
+    #[test]
+    fn signing_out_works_whatever_the_page_is_doing() {
+        for session in [Session::Offline, Session::Loading, Session::NeedsAttention, Session::WindowOpen] {
+            let mut stage = Stage::with_results(1);
+            stage.app.engine_message(EngineMessage::Session(session));
+            stage.typed("oy");
+            assert_eq!(stage.app.jobs, [Job::StartOver]);
+        }
+    }
+
+    #[test]
+    fn the_credit_leads_to_the_project() {
+        let mut stage = Stage::new(100, 32);
+        for place in ["by Arcphysx ─", "made by Arcphysx"] {
+            assert_eq!(stage.click(place), []);
+            assert_eq!(std::mem::take(&mut stage.app.jobs), [Job::OpenProject], "{place}");
+        }
+        assert!(stage.screen().contains("Opening ytmcli on GitHub"));
+        stage.app.news(News::NotOpened);
+        assert!(stage.screen().contains("https://github.com/arcphysx/ytmcli"));
+        stage.app.act(Action::Help);
+        stage.click("made by Arcphysx. Not");
+        assert_eq!((stage.app.overlay, &stage.app.jobs[..]), (Some(Overlay::Help), &[Job::OpenProject][..]));
     }
 
     #[test]
@@ -1680,14 +1751,15 @@ mod tests {
         // The other place needs another engine, which then signs in.
         stage.typed("i");
         stage.press(KeyCode::Down);
-        assert!(stage.screen().contains("ytmcli restarts for this and opens the sign-in window."));
+        assert!(stage.screen().contains("This stops the music and opens the sign-in window."));
         assert_eq!(stage.press(KeyCode::Enter), []);
-        assert_eq!(stage.app.jobs, [Job::SaveSettings]);
-        assert_eq!(stage.app.exit, Some(Exit::StartOver { sign_in: true }));
+        assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::StartOver]);
+        assert!(stage.app.settings.keychain);
 
-        // Without the choice on the disk, the new engine would not know it.
+        // If the choice can't be saved, everything stays as it was.
+        stage.app.jobs.remove(0);
         stage.app.news(News::NotSaved("disk full".into()));
-        assert!(stage.app.exit.is_none() && !stage.app.settings.keychain);
+        assert!(stage.app.jobs.is_empty() && !stage.app.settings.keychain && !stage.app.signs_in);
     }
 
     #[test]
@@ -1707,14 +1779,20 @@ mod tests {
         stage.typed(",k");
         assert_eq!(stage.click("Private folder"), []);
         assert!(!stage.app.settings.keychain);
-        assert_eq!(stage.app.exit, Some(Exit::StartOver { sign_in: true }));
+        assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::StartOver]);
     }
 
     #[test]
-    fn a_restarted_player_signs_in_once() {
+    fn a_fresh_engine_signs_in_once() {
         let mut stage = Stage::new(100, 30);
         let session = |stage: &mut Stage, session| stage.app.engine_message(EngineMessage::Session(session));
-        stage.app.signs_in = true;
+        stage.app.has_keychain = true;
+        stage.app.act(Action::SignIn);
+        stage.app.act(Action::KeepSignIn { in_keychain: true });
+        // What was meant for the old engine is not for the new one.
+        stage.app.act(Action::Shuffle);
+        stage.app.disconnected();
+        stage.app.connected();
         session(&mut stage, Session::Loading);
         assert_eq!(stage.sent(), []);
         session(&mut stage, Session::SignedOut);
@@ -1781,7 +1859,12 @@ mod tests {
             assert!(stage.app.opening_progress().is_none());
         }
         let mut stage = with_opening(100, 30);
-        stage.screen();
+        stage.wait(Duration::from_secs(2));
+        // The credit is a link. Everywhere else, a click skips.
+        stage.click("Arcphysx");
+        assert!(
+            stage.app.jobs == [Job::OpenProject] && stage.app.opening_progress().is_some_and(|(_, gone)| gone == 0.0)
+        );
         assert!(stage.click_at(20, 9).is_empty());
         stage.wait(SKIPPING);
         assert!(stage.app.opening_progress().is_none());

@@ -25,7 +25,7 @@ The app is called ytmcli, its command is `ytm`. Type that to start it.
 ytmcli keeps itself up to date. It tells you about a new version and
 installs it when you choose **Update now**. In the settings (`,`) you can let it
 install new versions automatically, or turn this off. `ytm update` does it
-from the shell.
+from the shell. Every update is signed by the author, and ytmcli refuses any other.
 
 [CHANGELOG.md](CHANGELOG.md) says what is new in each version, and
 `ytm --version` which one you have.
@@ -60,9 +60,12 @@ what that page is doing and presses its buttons for you.
 - **Your password stays with Google.** You sign in on Google's own page, in a
   normal browser window with an address bar. ytmcli reads nothing in that window.
 - **You choose how a Mac keeps your sign-in.** ytmcli asks when you sign in. A
-  private folder is the default and never asks for a password. The keychain is
-  safer against other programs and copied backups, but macOS then asks for your
-  password after every update of ytmcli. The settings can change it later.
+  private folder is the default and never asks for a password. The keychain also
+  protects copies of your files, such as backups, but macOS then asks for your
+  password after every update of ytmcli. The settings can change it later. Neither
+  protects your sign-in from a harmful program that you run yourself.
+- **Signing out forgets everything.** ytmcli deletes its browser's whole profile,
+  with cookies, history and cache. That works without an internet connection too.
 - **It talks to two other places, and says so.** It asks GitHub whether there is
   a new version, unless you turn that off. If you turn on exact lyrics timing, it
   asks [LRCLIB](https://lrclib.net) about the songs whose lyrics you open.
@@ -77,6 +80,7 @@ apply when you use it.
 ```sh
 ytm                    # the full-screen player
 ytm login              # sign in with Google, in a browser window
+ytm logout             # sign out and forget everything about the account
 
 ytm play get lucky     # play the best match
 ytm toggle             # pause or continue
@@ -146,15 +150,16 @@ You need a current [Rust](https://rustup.rs) toolchain, CMake and Ninja.
 ```sh
 # macOS
 brew install cmake ninja
-# Debian and Ubuntu
+# Debian and Ubuntu. Without a desktop, Chromium's libraries are needed too:
+# check_libraries in install.sh lists them.
 sudo apt install cmake ninja-build
 
 rustup target add wasm32-unknown-unknown
 cargo xtask build
 ```
 
-The first build downloads Chromium, which takes a few minutes. The result is the
-folder `target/ytmcli`. Its parts belong together, so to install ytmcli, link to
+The first build downloads Chromium, which takes a few minutes, and checks that it
+is exactly the one named in `xtask/chromium.sums`. The result is the folder `target/ytmcli`. Its parts belong together, so to install ytmcli, link to
 it instead of copying the program alone:
 
 ```sh
@@ -175,11 +180,16 @@ ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm
   sudo chown root:root target/ytmcli/engine/chrome-sandbox
   sudo chmod 4755 target/ytmcli/engine/chrome-sandbox
   ```
+- The installer's solution is a file, `/etc/apparmor.d/ytmcli`, that lets programs in
+  ytmcli's folder create sandboxes of their own. The folder belongs to you, so
+  every program that you run could put itself there and do the same, as on systems
+  without this restriction.
 
 ## Develop
 
 ```sh
 git config core.hooksPath .githooks   # once per clone
+cargo xtask build                     # also gets Chromium, which the next two need
 cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
@@ -193,8 +203,29 @@ cargo xtask version minor   # or major, patch, or a version such as 1.2.3
 
 It puts the new number into `Cargo.toml`, `Cargo.lock` and the changelog, and
 prints the commands to commit, tag and push it. GitHub then builds that tag for all
-four kinds of computers, and installed copies offer it as an update. The very first
-release is `cargo xtask version 0.1.0`.
+four kinds of computers, as a draft that nobody sees yet. When it is done, sign and
+publish it. From then on, installed copies offer it as an update.
+
+```sh
+cargo xtask publish
+```
+
+This needs [gh](https://cli.github.com) and the author's secret key, which
+`cargo xtask key` has put into `~/.config/ytmcli-release/signing-key`. Installed
+copies know its public half, `crates/ytmcli/release-key.pub`.
+
+- **Keep a copy of the secret key** in a password manager. Without it, nobody who
+  has ytmcli gets updates any more, and everybody has to run the installer again.
+- **Never store it on GitHub.** It is what keeps somebody who gets into the
+  repository from sending an update to everybody. They could still change what the
+  next draft is built from, so look at the commits before you sign.
+- The first installation is not covered: `install.sh` trusts GitHub.
+
+The very first release is `cargo xtask version 0.1.0`.
+
+To move to a newer Chromium, change the version of `cef` in `Cargo.toml`, run
+`cargo update --package cef`, and let `cargo xtask chromium` write down the new
+checksums.
 
 The hooks need [betterleaks](https://betterleaks.com). They
 stop commits that contain secrets, or your computer's or your own name.
@@ -205,7 +236,7 @@ stop commits that contain secrets, or your computer's or your own name.
 | `crates/engine` | the background player, built on Chromium |
 | `crates/page` | runs inside the YouTube Music page. When Google changes the page, `music.rs` is the file to fix |
 | `crates/protocol` | the messages between the three |
-| `xtask` | builds and packages everything |
+| `xtask` | builds, packages, signs and publishes everything |
 
 Your settings and the browser profile, including the Google session, live in
 `~/Library/Application Support/ytmcli` on macOS and `~/.local/share/ytmcli` on

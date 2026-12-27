@@ -12,6 +12,7 @@
 
 use crate::web;
 use anyhow::{Context, Result, bail, ensure};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -25,7 +26,10 @@ use std::{
     time::Duration,
 };
 
-const RELEASES: &str = "https://github.com/arcphysx/ytmcli/releases";
+const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
+/// The public keys of the author. Only they decide what an update is, so that
+/// access to the releases is not enough to give anybody a wrong one.
+const KEYS: &str = include_str!("../release-key.pub");
 const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LARGEST_DOWNLOAD: u64 = 2 << 30;
 
@@ -65,7 +69,8 @@ fn text(file: &str) -> Result<String> {
 fn get(file: &str, limit: Duration) -> Result<ureq::http::Response<ureq::Body>> {
     let server = web::server("YTMCLI_RELEASES", RELEASES);
     match web::agent(limit, &server).get(format!("{server}/{file}")).call() {
-        Err(ureq::Error::StatusCode(404)) => bail!("no release was found"),
+        Err(ureq::Error::StatusCode(404)) if file.starts_with("latest/") => bail!("no release was found"),
+        Err(ureq::Error::StatusCode(404)) => bail!("{file} is missing"),
         answer => answer.context("the releases can't be reached"),
     }
 }
@@ -145,6 +150,8 @@ fn fetch(version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<
     fs::create_dir_all(work)?;
     let name = archive();
     let sums = text(&format!("download/v{version}/SHA256SUMS"))?;
+    let signature = text(&format!("download/v{version}/SHA256SUMS.sig")).context("its signature can't be checked")?;
+    check_signature(version, &sums, &signature, KEYS)?;
     let expected = checksum(&sums, &name).with_context(|| format!("it is not available as {name}"))?;
 
     let mut answer = get(&format!("download/v{version}/{name}"), Duration::from_secs(60 * 60))?;
@@ -187,6 +194,23 @@ fn fetch(version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<
     Ok(new)
 }
 
+/// Fails unless one of the keys has signed this list of hashes for this version.
+/// `sign` in xtask's `signing.rs` is the other side of this.
+fn check_signature(version: Version, sums: &str, signature: &str, keys: &str) -> Result<()> {
+    let text = format!("ytmcli {version}\n{sums}");
+    let signature = unhex(signature.trim()).unwrap_or_default();
+    let is_signed = |key| UnparsedPublicKey::new(&ED25519, key).verify(text.as_bytes(), &signature).is_ok();
+    let keys = keys.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'));
+    ensure!(keys.filter_map(unhex).any(is_signed), "ytmcli's author has not signed it, so it could be a fake");
+    Ok(())
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let is_plain = text.len().is_multiple_of(2) && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    is_plain
+        .then(|| (0..text.len()).step_by(2).filter_map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok()).collect())
+}
+
 /// Finds a file's hash in the output of `sha256sum`.
 fn checksum(sums: &str, name: &str) -> Option<String> {
     let mut lines = sums.lines().filter_map(|line| line.split_once(char::is_whitespace));
@@ -215,6 +239,31 @@ mod tests {
         assert_eq!(checksum(&sums, "ytmcli-linux-x64.tar.gz"), Some(a));
         assert_eq!(checksum(&sums, "ytmcli-macos-arm64.tar.gz"), Some("b".repeat(64)));
         assert_eq!((checksum(&sums, "x64.tar.gz"), checksum(&sums, "odd")), (None, None));
+    }
+
+    /// xtask's `signing.rs` makes the same signature.
+    #[test]
+    fn only_the_author_can_publish_updates() {
+        const KEY: &str = "# A comment\nea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c\n";
+        const SIGNATURE: &str = "be1b22b8027eceb16b0588d7daabece8b20f4a984d8913a8fa4946aae65b984cb8484bff83b2feec5ca1ed25adc367cd02191f9274e05703a25e083cea9f750f\n";
+        fn check(version: &str, sums: &str, signature: &str, keys: &str) -> bool {
+            check_signature(version.parse().unwrap(), sums, signature, keys).is_ok()
+        }
+        let sums = "abc  file\n";
+        assert!(check("1.2.3", sums, SIGNATURE, KEY));
+        assert!(check("1.2.3", sums, SIGNATURE, &format!("{}\n{KEY}", "ab".repeat(32))));
+        // Neither other files, nor an old release that calls itself a new one.
+        assert!(!check("1.2.3", "abd  file\n", SIGNATURE, KEY) && !check("1.2.4", sums, SIGNATURE, KEY));
+        assert!(!check("1.2.3", sums, SIGNATURE, "") && !check("1.2.3", sums, SIGNATURE, &"ab".repeat(32)));
+        for wrong in ["", "00", "<html>", &"é".repeat(64), &SIGNATURE.replacen('0', "1", 1)] {
+            assert!(!check("1.2.3", sums, wrong, KEY), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn this_copy_knows_a_key() {
+        let keys = KEYS.lines().filter(|line| !line.starts_with('#')).map(|line| unhex(line).unwrap().len());
+        assert_eq!(keys.collect::<Vec<_>>(), [32]);
     }
 
     #[test]
