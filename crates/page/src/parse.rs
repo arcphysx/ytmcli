@@ -2,7 +2,8 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use ytmcli_protocol::{Repeat, Track};
+use serde_json::Value;
+use ytmcli_protocol::{Lyrics, Repeat, Track};
 
 /// Reads one query parameter, such as `v` in `watch?v=abc&list=def`.
 pub fn query_param<'a>(link: &'a str, name: &str) -> Option<&'a str> {
@@ -60,6 +61,30 @@ pub fn repeat(label: &str) -> Option<Repeat> {
         _ if has("one") => Some(Repeat::One),
         _ => None,
     }
+}
+
+/// Finds the ID of the lyrics page in the data about a song.
+pub fn lyrics_page(song: &str) -> Option<String> {
+    let song: Value = serde_json::from_str(song).ok()?;
+    let tabs = song.pointer(
+        "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs",
+    )?;
+    let ids = tabs.as_array()?.iter().filter_map(|tab| tab.pointer("/tabRenderer/endpoint/browseEndpoint/browseId"));
+    ids.filter_map(Value::as_str).find(|id| id.starts_with("MPLY")).map(Into::into)
+}
+
+/// Reads the lyrics page. Songs without lyrics have a page that says so.
+pub fn lyrics(page: &str) -> Option<Lyrics> {
+    let page: Value = serde_json::from_str(page).ok()?;
+    let shelves = page.pointer("/contents/sectionListRenderer/contents")?.as_array()?;
+    let shelf = shelves.iter().find_map(|shelf| shelf.get("musicDescriptionShelfRenderer"))?;
+    let text = |name: &str| -> String {
+        let runs = shelf.pointer(&format!("/{name}/runs")).and_then(Value::as_array);
+        runs.into_iter().flatten().filter_map(|run| run.get("text")?.as_str()).collect()
+    };
+    let words = text("description");
+    let lines: Vec<String> = words.trim().lines().map(|line| line.trim().to_owned()).collect();
+    (!words.trim().is_empty()).then(|| Lyrics { lines, source: text("footer") })
 }
 
 #[cfg(test)]
@@ -121,5 +146,22 @@ mod tests {
         assert_eq!(repeat("Repeat one"), Some(Repeat::One));
         assert_eq!(repeat("ALL"), Some(Repeat::All));
         assert_eq!(repeat("Repeat disabled"), None);
+    }
+
+    #[test]
+    fn lyrics_pages() {
+        let song = r#"{"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[
+            {"tabRenderer":{"title":"Up next"}},
+            {"tabRenderer":{"title":"Lyrics","endpoint":{"browseEndpoint":{"browseId":"MPLYt_abc"}}}}]}}}}}"#;
+        assert_eq!(lyrics_page(song).as_deref(), Some("MPLYt_abc"));
+        assert_eq!(lyrics_page("{}"), None);
+        let page = r#"{"contents":{"sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{
+            "description":{"runs":[{"text":"One\r\nTwo\r\n\r\nThree"}]},"footer":{"runs":[{"text":"Source: Someone"}]}}}]}}}"#;
+        let lyrics = super::lyrics(page).unwrap();
+        assert_eq!((lyrics.lines.join("/").as_str(), lyrics.source.as_str()), ("One/Two//Three", "Source: Someone"));
+        assert_eq!(
+            super::lyrics(r#"{"contents":{"messageRenderer":{"text":{"runs":[{"text":"Lyrics not available"}]}}}}"#),
+            None
+        );
     }
 }

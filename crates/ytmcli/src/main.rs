@@ -4,9 +4,16 @@ mod app;
 mod commands;
 mod engine;
 mod input;
+mod lyrics;
+mod motion;
+mod settings;
+mod songbook;
 mod theme;
+mod touchbar;
 mod tui;
 mod ui;
+mod update;
+mod web;
 
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
@@ -15,6 +22,7 @@ use std::{
     io::{IsTerminal, stdin, stdout},
     process::ExitCode,
 };
+use update::Installation;
 use ytmcli_protocol::Command;
 
 /// YouTube Music in your terminal.
@@ -22,8 +30,17 @@ use ytmcli_protocol::Command;
 /// Without a command, this opens the full-screen player. The commands control
 /// the same music from any terminal.
 #[derive(Parser)]
-#[command(version)]
+#[command(
+    name = "ytmcli",
+    bin_name = "ytm",
+    version,
+    long_version = concat!(env!("CARGO_PKG_VERSION"), "\nMade by Arcphysx"),
+    after_help = "Made by Arcphysx. Not affiliated with YouTube or Google."
+)]
 struct Arguments {
+    /// Opens the sign-in window right away. ytmcli starts itself like this.
+    #[arg(long, hide = true)]
+    sign_in: bool,
     #[command(subcommand)]
     task: Option<Task>,
 }
@@ -62,6 +79,8 @@ enum Task {
     },
     /// List the queue
     Queue,
+    /// Print the lyrics of the current song
+    Lyrics,
     /// List your playlists
     Playlists,
     /// Play one of your playlists by name
@@ -83,20 +102,22 @@ enum Task {
     Window,
     /// Stop the music and the background player
     Quit,
+    /// Install the newest version of ytmcli
+    Update,
 }
 
 fn main() -> ExitCode {
-    match run(Arguments::parse().task) {
+    match run(Arguments::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("ytmcli: {error:#}");
+            eprintln!("ytm: {error:#}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(task: Option<Task>) -> Result<()> {
-    let Some(task) = task else { return full_screen() };
+fn run(arguments: Arguments) -> Result<()> {
+    let Some(task) = arguments.task else { return full_screen(arguments.sign_in) };
     match task {
         Task::Play { query } => commands::play(&query.join(" ")),
         Task::Pause => commands::send(Command::Pause),
@@ -109,6 +130,7 @@ fn run(task: Option<Task>) -> Result<()> {
         Task::Repeat => commands::send(Command::Repeat),
         Task::Search { query } => commands::search(&query.join(" ")),
         Task::Queue => commands::queue(),
+        Task::Lyrics => commands::lyrics(),
         Task::Playlists => commands::playlists(),
         Task::Playlist { name } => commands::playlist(&name.join(" ")),
         Task::Status { json } => commands::status(json),
@@ -116,12 +138,14 @@ fn run(task: Option<Task>) -> Result<()> {
         Task::Logout => commands::logout(),
         Task::Window => commands::window(),
         Task::Quit => commands::quit(),
+        Task::Update => commands::update(),
     }
 }
 
-fn full_screen() -> Result<()> {
-    ensure!(stdin().is_terminal() && stdout().is_terminal(), "the player needs a terminal. See `ytmcli --help`");
-    if let Some(message) = tui::run(commands::started()?)? {
+fn full_screen(sign_in: bool) -> Result<()> {
+    ensure!(stdin().is_terminal() && stdout().is_terminal(), "the player needs a terminal. See `ytm --help`");
+    let installation = Installation::find();
+    if let Some(message) = tui::run(commands::started()?, installation, sign_in)? {
         println!("{message}");
     }
     Ok(())

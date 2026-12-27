@@ -1,0 +1,236 @@
+//! Replaces an installed copy by a newer one.
+//!
+//! Every version has a folder of its own, so a running copy stays complete:
+//!
+//! ```text
+//! ~/.local/lib/ytmcli/0.1.0/ytm
+//! ~/.local/lib/ytmcli/current -> 0.1.0
+//! ~/.local/bin/ytm -> ../lib/ytmcli/current/ytm
+//! ```
+//!
+//! `install.sh` creates the same folders.
+
+use crate::web;
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    fmt::{self, Display},
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Command,
+    str::FromStr,
+    time::Duration,
+};
+
+const RELEASES: &str = "https://github.com/arcphysx/ytmcli/releases";
+const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
+const LARGEST_DOWNLOAD: u64 = 2 << 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version([u32; 3]);
+
+impl FromStr for Version {
+    type Err = anyhow::Error;
+
+    /// Reads exactly `1.2.3`. It becomes a folder name, so nothing else will do.
+    fn from_str(text: &str) -> Result<Self> {
+        let is_plain = text.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let parts: Option<Vec<u32>> = text.split('.').map(|part| part.parse().ok()).collect();
+        let parts = parts.filter(|_| is_plain).and_then(|parts| parts.try_into().ok());
+        parts.map(Self).context("the release has an unknown version")
+    }
+}
+
+impl Display for Version {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(formatter, "{major}.{minor}.{patch}")
+    }
+}
+
+/// The newest release, if it is newer than this copy.
+pub fn newest() -> Result<Option<Version>> {
+    let version: Version = text("latest/download/VERSION")?.trim().parse()?;
+    Ok(Some(version).filter(|version| *version > OWN_VERSION.parse().expect("Cargo checks this version")))
+}
+
+fn text(file: &str) -> Result<String> {
+    let mut answer = get(file, Duration::from_secs(20))?;
+    Ok(answer.body_mut().with_config().limit(64 << 10).read_to_string()?)
+}
+
+fn get(file: &str, limit: Duration) -> Result<ureq::http::Response<ureq::Body>> {
+    let server = web::server("YTMCLI_RELEASES", RELEASES);
+    match web::agent(limit, &server).get(format!("{server}/{file}")).call() {
+        Err(ureq::Error::StatusCode(404)) => bail!("no release was found"),
+        answer => answer.context("the releases can't be reached"),
+    }
+}
+
+/// The name of this computer's kind of download.
+fn archive() -> String {
+    let system = env::consts::OS;
+    let processor = match env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    format!("ytmcli-{system}-{processor}.tar.gz")
+}
+
+/// Where the installer has put ytmcli.
+#[derive(Clone, Debug)]
+pub struct Installation {
+    folder: PathBuf,
+}
+
+impl Installation {
+    /// `None` for a copy that was built from source. Only right at the start:
+    /// later, an update may have changed the links.
+    pub fn find() -> Option<Self> {
+        Self::around(&env::current_exe().ok()?.canonicalize().ok()?)
+    }
+
+    fn around(program: &Path) -> Option<Self> {
+        let version = program.parent()?;
+        let folder = version.parent()?.to_owned();
+        let is_installed = version.file_name()? == OWN_VERSION && folder.join("current").is_symlink();
+        is_installed.then_some(Self { folder })
+    }
+
+    pub fn program(&self) -> PathBuf {
+        self.folder.join("current/ytm")
+    }
+
+    /// Downloads a version and makes it the current one. `in_use` is the version
+    /// of a running engine, whose files have to stay. Reports the progress in percent.
+    pub fn install(&self, version: Version, in_use: &str, progress: impl FnMut(u8)) -> Result<()> {
+        let lock = File::create(self.folder.join(".lock"))?;
+        ensure!(lock.try_lock().is_ok(), "another ytmcli is already installing it");
+        let work = self.folder.join(".new");
+        let target = self.folder.join(version.to_string());
+        if !target.join("ytm").exists() {
+            let _ = fs::remove_dir_all(&work);
+            let result = fetch(version, &work, progress)
+                .and_then(|new| Ok(fs::rename(new, &target)?))
+                .with_context(|| format!("version {version} can't be installed"));
+            let _ = fs::remove_dir_all(&work);
+            result?;
+        }
+        let link = self.folder.join(".link");
+        let _ = fs::remove_file(&link);
+        symlink(version.to_string(), &link)?;
+        fs::rename(link, self.folder.join("current"))?;
+        self.tidy(&[version.to_string().as_str(), OWN_VERSION, in_use]);
+        Ok(())
+    }
+
+    /// Removes the versions that nobody uses any more.
+    fn tidy(&self, keep: &[&str]) {
+        for entry in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|name| name.parse::<Version>().is_ok()) else { continue };
+            if !keep.contains(&name) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+/// Downloads and unpacks a version, and returns its folder.
+fn fetch(version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
+    fs::create_dir_all(work)?;
+    let name = archive();
+    let sums = text(&format!("download/v{version}/SHA256SUMS"))?;
+    let expected = checksum(&sums, &name).with_context(|| format!("it is not available as {name}"))?;
+
+    let mut answer = get(&format!("download/v{version}/{name}"), Duration::from_secs(60 * 60))?;
+    let size = answer.body().content_length().unwrap_or(0).max(1);
+    let mut source = answer.body_mut().with_config().limit(LARGEST_DOWNLOAD).reader();
+    let path = work.join(&name);
+    let mut file = File::create(&path)?;
+    let mut hash = Sha256::new();
+    let (mut done, mut reported) = (0, 0);
+    let mut part = vec![0; 128 << 10];
+    loop {
+        let length = match source.read(&mut part) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            length => length.context("the download broke off")?,
+        };
+        if length == 0 {
+            break;
+        }
+        hash.update(&part[..length]);
+        file.write_all(&part[..length])?;
+        done += length as u64;
+        // Unpacking comes after 99.
+        let percent = (done * 99 / size).min(99) as u8;
+        if percent != reported {
+            reported = percent;
+            progress(percent);
+        }
+    }
+    drop(file);
+    ensure!(format!("{:x}", hash.finalize()) == expected, "the download is damaged");
+
+    progress(100);
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(File::open(&path)?));
+    archive.set_preserve_permissions(true);
+    archive.unpack(work).context("the download can't be unpacked")?;
+    let new = work.join("ytmcli");
+    let answer = Command::new(new.join("ytm")).arg("-V").output().context("it does not run on this computer")?;
+    let expected = format!("ytmcli {version}");
+    ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, "it does not run on this computer");
+    Ok(new)
+}
+
+/// Finds a file's hash in the output of `sha256sum`.
+fn checksum(sums: &str, name: &str) -> Option<String> {
+    let mut lines = sums.lines().filter_map(|line| line.split_once(char::is_whitespace));
+    let (hash, _) = lines.find(|(_, file)| file.trim_start().trim_start_matches('*') == name)?;
+    (hash.len() == 64).then(|| hash.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_by_number() {
+        let version = |text: &str| text.parse::<Version>().unwrap();
+        assert!(version("0.10.0") > version("0.9.12"));
+        assert_eq!(version("1.2.3").to_string(), "1.2.3");
+        for wrong in ["", "1.2", "1.2.3.4", "1.2.x", "+1.2.3", "../../x", "1..3"] {
+            assert!(wrong.parse::<Version>().is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn checksums_belong_to_whole_names() {
+        let (a, b) = ("a".repeat(64), "B".repeat(64));
+        let sums = format!("{a}  ytmcli-linux-x64.tar.gz\n{b} *ytmcli-macos-arm64.tar.gz\nshort  odd\n");
+        assert_eq!(checksum(&sums, "ytmcli-linux-x64.tar.gz"), Some(a));
+        assert_eq!(checksum(&sums, "ytmcli-macos-arm64.tar.gz"), Some("b".repeat(64)));
+        assert_eq!((checksum(&sums, "x64.tar.gz"), checksum(&sums, "odd")), (None, None));
+    }
+
+    #[test]
+    fn only_installed_copies_can_be_replaced() {
+        let folder = env::temp_dir().join(format!("ytmcli-update-{}", std::process::id()));
+        let own = folder.join(OWN_VERSION);
+        for name in [OWN_VERSION, "0.0.1", "0.0.2", "notes"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+        }
+        assert!(Installation::around(&own.join("ytm")).is_none());
+        symlink(OWN_VERSION, folder.join("current")).unwrap();
+        assert!(Installation::around(&folder.join("target/ytm")).is_none());
+        let installation = Installation::around(&own.join("ytm")).unwrap();
+        installation.tidy(&[OWN_VERSION, "0.0.2"]);
+        let exists = |name: &str| folder.join(name).exists();
+        assert!(exists(OWN_VERSION) && exists("0.0.2") && exists("notes") && !exists("0.0.1"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

@@ -1,18 +1,36 @@
 //! What the full-screen player knows and how it reacts. Nothing here touches
-//! the terminal or the engine, so all of it can be tested directly.
+//! the terminal, the engine or the internet, so all of it can be tested directly.
 
-use crate::input::Input;
+use crate::{
+    engine::HAS_KEYCHAIN,
+    input::Input,
+    lyrics::{self, Song, Timing},
+    motion::Motion,
+    settings::{Settings, Updates},
+    songbook::{Answer, Songbook},
+};
 use ratatui::{
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Position, Rect},
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use ytmcli_protocol::{Command, EngineMessage, Player, Playlist, Queue, Reply, Response, Session, Track, clean_text};
 
 const SEEK_STEP: f64 = 10.0;
 const VOLUME_STEP: i16 = 5;
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
+/// The engine reports the position twice per second. Without news for this
+/// long, the music has stalled.
+const STALLED: Duration = Duration::from_secs(2);
+/// Loading takes a few seconds, unless macOS waits for the user.
+const SLOW_LOAD: Duration = Duration::from_secs(6);
+const UPDATE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long "Later" lasts, in seconds.
+const LATER: u64 = 24 * 60 * 60;
+/// Nobody should hit a button of a dialog that appears while they type.
+const CALM: Duration = Duration::from_secs(2);
+const DIALOG_GUARD: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -20,10 +38,11 @@ pub enum Tab {
     Search,
     Queue,
     Playlists,
+    Lyrics,
 }
 
 impl Tab {
-    pub const ALL: [Self; 3] = [Self::Search, Self::Queue, Self::Playlists];
+    pub const ALL: [Self; 4] = [Self::Search, Self::Queue, Self::Playlists, Self::Lyrics];
 
     fn step(self, by: usize) -> Self {
         let at = Self::ALL.iter().position(|tab| *tab == self).unwrap_or_default();
@@ -52,8 +71,25 @@ pub enum Action {
     PlayAll,
     Back,
     SignIn,
+    /// Asks where the sign-in is kept.
+    AskKeychain,
+    KeepSignIn {
+        in_keychain: bool,
+    },
+    /// Asks before signing out.
+    AskSignOut,
+    SignOut,
     OpenWindow,
     Help,
+    Settings,
+    ExactLyrics,
+    NextUpdates,
+    /// Shows what there is to know about a new version.
+    Update,
+    Install,
+    Later,
+    AlwaysInstall,
+    Close,
     /// Stops the music and leaves.
     Quit,
     /// Leaves the music playing.
@@ -73,6 +109,52 @@ pub enum TargetKind {
     Row(usize),
     Progress,
     Volume,
+}
+
+/// Something in front of everything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlay {
+    Help,
+    SignOut,
+    /// Where the sign-in is kept, on macOS. The sign-in may follow right after.
+    Keychain {
+        sign_in: bool,
+    },
+    Settings,
+    Update,
+}
+
+/// What is known about a newer version.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Update {
+    #[default]
+    None,
+    Available(String),
+    Installing {
+        version: String,
+        percent: u8,
+    },
+    /// Ready for the next start.
+    Installed(String),
+}
+
+/// Work that takes too long to wait for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Job {
+    SaveSettings,
+    FindTiming(Song),
+    CheckForUpdate,
+    Install(String),
+}
+
+/// What came out of a [`Job`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    Timing { song: String, result: Result<Option<Timing>, String> },
+    Newest(Result<Option<String>, String>),
+    Downloaded(u8),
+    Installed(Result<String, String>),
+    NotSaved(String),
 }
 
 /// A scrollable list with one selected row.
@@ -120,6 +202,7 @@ enum Purpose {
     Playlists,
     OpenPlaylist(String),
     Start,
+    Lyrics(String),
     Other,
 }
 
@@ -127,15 +210,33 @@ enum Purpose {
 pub enum Exit {
     Quit,
     Detach,
+    /// Continues in the version that was just installed.
+    Restart,
+    /// Continues with an empty browser, and signs in there if that is wanted.
+    StartOver {
+        sign_in: bool,
+    },
+}
+
+pub struct Notice {
+    pub text: String,
+    pub is_good: bool,
+    since: Instant,
 }
 
 pub struct App {
     pub now: Instant,
-    /// Advances the animations.
-    pub frame: usize,
+    started: Instant,
     pub tab: Tab,
     pub session: Session,
+    loading_since: Instant,
+    is_signing_out: bool,
+    /// Opens the sign-in window as soon as YouTube Music has loaded.
+    pub signs_in: bool,
+    /// Whether this system has a keychain to choose.
+    pub has_keychain: bool,
     pub player: Player,
+    player_since: Instant,
     pub current: Option<usize>,
 
     pub input: Input,
@@ -146,30 +247,53 @@ pub struct App {
     pub queue: List<Track>,
     pub playlists: Option<List<Playlist>>,
     pub open: Option<OpenPlaylist>,
+    pub songbook: Songbook,
 
-    pub help: bool,
+    pub settings: Settings,
+    pub motion: Motion,
+    pub overlay: Option<Overlay>,
+    overlay_since: Instant,
+    /// The chosen button of the overlay.
+    pub focus: usize,
+
+    pub update: Update,
+    /// Whether this copy can replace itself.
+    pub can_update: bool,
+    next_check: Option<Instant>,
+    asks_for_update: bool,
+    /// The user wants to hear the result even if there is nothing new.
+    wants_newest: bool,
+
     pub mouse: Option<Position>,
+    last_key: Option<Instant>,
     /// Filled in while drawing.
     pub targets: Vec<Target>,
     pub list_height: usize,
 
     pub exit: Option<Exit>,
+    /// Work on its way to other threads.
+    pub jobs: Vec<Job>,
     /// Commands on their way to the engine.
     outbox: Vec<Command>,
     purposes: Vec<Purpose>,
     pending: Vec<(u64, Purpose)>,
-    notice: Option<(String, Instant)>,
+    notice: Option<Notice>,
     last_click: Option<(usize, Instant)>,
 }
 
 impl App {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(now: Instant, settings: Settings, can_update: bool) -> Self {
         Self {
             now,
-            frame: 0,
+            started: now,
             tab: Tab::Search,
             session: Session::Loading,
+            loading_since: now,
+            is_signing_out: false,
+            signs_in: false,
+            has_keychain: HAS_KEYCHAIN,
             player: Player::default(),
+            player_since: now,
             current: None,
             input: Input::default(),
             editing: true,
@@ -178,17 +302,83 @@ impl App {
             queue: List::default(),
             playlists: None,
             open: None,
-            help: false,
+            songbook: Songbook::default(),
+            settings,
+            motion: Motion::new(now),
+            overlay: None,
+            overlay_since: now,
+            focus: 0,
+            update: Update::None,
+            can_update,
+            next_check: can_update.then_some(now),
+            asks_for_update: false,
+            wants_newest: false,
             mouse: None,
+            last_key: None,
             targets: Vec::new(),
             list_height: 1,
             exit: None,
+            jobs: Vec::new(),
             outbox: Vec::new(),
             purposes: Vec::new(),
             pending: Vec::new(),
             notice: None,
             last_click: None,
         }
+    }
+
+    // ---- Time ----
+
+    /// Moves everything on that changes by itself.
+    pub fn advance(&mut self, now: Instant) {
+        self.now = now;
+        self.motion.advance(now, self.player.playing && !self.player.ad, self.progress());
+        self.songbook.follow(if self.player.ad { -1.0 } else { self.position() });
+        if self.next_check.is_some_and(|at| at <= now) && self.settings.updates != Updates::Off {
+            self.next_check = Some(now + UPDATE_CHECK);
+            if self.update == Update::None {
+                self.jobs.push(Job::CheckForUpdate);
+            }
+        }
+        // A new version has to be let in by the user.
+        let is_stuck = self.session == Session::Loading && now.duration_since(self.loading_since) > SLOW_LOAD;
+        if is_stuck && self.has_keychain && self.settings.keychain && self.notice().is_none() {
+            self.tell("macOS may be asking for your password. Choose Always Allow to go on.");
+        }
+        let is_calm = !self.editing || self.last_key.is_none_or(|key| now.duration_since(key) > CALM);
+        if self.asks_for_update && self.overlay.is_none() && is_calm {
+            self.asks_for_update = false;
+            self.open_overlay(Overlay::Update);
+        }
+    }
+
+    /// Seconds since the start, for animations that never end.
+    pub fn time(&self) -> f64 {
+        self.now.duration_since(self.started).as_secs_f64()
+    }
+
+    /// Where the music is right now, in seconds.
+    pub fn position(&self) -> f64 {
+        let Player { playing, position, duration, .. } = self.player;
+        let since = self.now.duration_since(self.player_since).min(STALLED).as_secs_f64();
+        if playing && duration > 0.0 { (position + since).min(duration) } else { position }
+    }
+
+    /// The part of the song that has played, from 0 to 1.
+    pub fn progress(&self) -> f64 {
+        let length = self.player.duration;
+        if length > 0.0 { (self.position() / length).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    pub fn is_animated(&self) -> bool {
+        self.player.playing
+            || self.motion.is_moving()
+            || self.busy().is_some()
+            || self.session == Session::Loading
+            || self.notice().is_some()
+            || self.asks_for_update
+            || matches!(self.update, Update::Installing { .. })
+            || (self.tab == Tab::Lyrics && self.is_waiting_for_words())
     }
 
     // ---- To the engine ----
@@ -211,15 +401,17 @@ impl App {
     pub fn engine_message(&mut self, message: EngineMessage) {
         match message {
             EngineMessage::Hello { .. } => {}
-            EngineMessage::Session(session) => {
-                if session != self.session && matches!(session, Session::SignedIn | Session::SignedOut) {
-                    self.playlists = None;
-                    self.open = None;
-                }
-                self.session = session;
-                self.load_playlists();
+            EngineMessage::Session(session) => self.session_changed(session),
+            EngineMessage::Player(player) => {
+                self.player = player;
+                self.player_since = self.now;
+                let title = self.player.track.as_ref().map_or("", |track| match track.title.as_str() {
+                    "" => "Loading…",
+                    title => title,
+                });
+                self.motion.load(title);
+                self.load_lyrics();
             }
-            EngineMessage::Player(player) => self.player = player,
             EngineMessage::Queue(Queue { tracks, current }) => {
                 let follow = self.tab != Tab::Queue || self.queue.items.is_empty();
                 self.queue.items = tracks;
@@ -231,6 +423,7 @@ impl App {
                 }
                 self.queue.scroll(0, self.list_height);
             }
+            EngineMessage::Levels(levels) => self.motion.hear(&levels),
             EngineMessage::Response(Response { id, result }) => {
                 let Some(at) = self.pending.iter().position(|(pending, _)| *pending == id) else { return };
                 let (_, purpose) = self.pending.remove(at);
@@ -238,12 +431,37 @@ impl App {
                 if purpose != Purpose::Other && self.pending.iter().any(|(_, newer)| newer.is_same_kind(&purpose)) {
                     return;
                 }
-                match result {
-                    Ok(reply) => self.answer(purpose, reply),
-                    Err(reason) => self.notify(clean_text(&reason)),
+                match (result, purpose) {
+                    (Ok(reply), purpose) => self.answer(purpose, reply),
+                    (Err(reason), Purpose::Lyrics(song)) if song == self.songbook.song => {
+                        self.songbook.lyrics = Answer::Missing(clean_text(&reason));
+                    }
+                    (Err(_), Purpose::Lyrics(_)) => {}
+                    (Err(reason), _) => self.warn(clean_text(&reason)),
                 }
             }
         }
+    }
+
+    fn session_changed(&mut self, session: Session) {
+        let before = std::mem::replace(&mut self.session, session);
+        if session != before {
+            self.loading_since = self.now;
+        }
+        if session != before && matches!(session, Session::SignedIn { .. } | Session::SignedOut) {
+            self.playlists = None;
+            self.open = None;
+            if self.overlay == Some(Overlay::SignOut) {
+                self.overlay = None;
+            }
+        }
+        if session == Session::SignedOut && std::mem::take(&mut self.is_signing_out) {
+            self.tell("You are signed out.");
+        }
+        if session == Session::SignedOut && std::mem::take(&mut self.signs_in) {
+            self.send(Command::SignIn, Purpose::Other);
+        }
+        self.load_playlists();
     }
 
     fn answer(&mut self, purpose: Purpose, reply: Reply) {
@@ -256,16 +474,54 @@ impl App {
             (Purpose::OpenPlaylist(id), Reply::Tracks { title, tracks }) => {
                 self.open = Some(OpenPlaylist { id, title, tracks: List::new(tracks) });
             }
-            _ => {}
+            (Purpose::Lyrics(song), Reply::Lyrics(lyrics)) if song == self.songbook.song => {
+                self.songbook.lyrics = Answer::Found(lyrics);
+                self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
+            }
+            _ => return,
         }
+        self.motion.turn_page();
     }
 
     /// Playlists take a moment to load, so this waits until someone looks.
     fn load_playlists(&mut self) {
-        let wanted = self.tab == Tab::Playlists && self.playlists.is_none() && self.session == Session::SignedIn;
+        let is_signed_in = matches!(self.session, Session::SignedIn { .. });
+        let wanted = self.tab == Tab::Playlists && self.playlists.is_none() && is_signed_in;
         if wanted && !self.is_pending(&Purpose::Playlists) {
             self.send(Command::Playlists, Purpose::Playlists);
         }
+    }
+
+    /// Nobody hears about the songs that play until someone wants to sing.
+    fn load_lyrics(&mut self) {
+        let Some(track) = self.player.track.clone().filter(|track| !track.id.is_empty()) else {
+            return self.songbook.turn_to("");
+        };
+        self.songbook.turn_to(&track.id);
+        if self.tab != Tab::Lyrics || self.player.ad {
+            return;
+        }
+        if self.songbook.lyrics == Answer::NotAsked {
+            self.songbook.lyrics = Answer::Waiting;
+            self.send(Command::Lyrics(track.id.clone()), Purpose::Lyrics(track.id.clone()));
+        }
+        let length = match self.player.duration {
+            0.0 => lyrics::parse_length(&track.length).unwrap_or_default(),
+            length => length,
+        };
+        if self.settings.exact_lyrics && self.songbook.timing == Answer::NotAsked && length > 0.0 {
+            self.songbook.timing = Answer::Waiting;
+            let Track { id, title, artist, .. } = track;
+            self.jobs.push(Job::FindTiming(Song { id, title, artist, length }));
+        }
+        if !self.songbook.fits(self.player.duration) {
+            self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
+        }
+    }
+
+    pub fn is_waiting_for_words(&self) -> bool {
+        self.songbook.words.is_none()
+            && (self.songbook.lyrics == Answer::Waiting || self.songbook.timing == Answer::Waiting)
     }
 
     fn is_pending(&self, purpose: &Purpose) -> bool {
@@ -280,24 +536,100 @@ impl App {
             Purpose::Playlists => Some("Loading your playlists"),
             Purpose::OpenPlaylist(_) => Some("Opening the playlist"),
             Purpose::Start => Some("Starting the music"),
-            Purpose::Other => None,
+            Purpose::Lyrics(_) | Purpose::Other => None,
         };
         self.pending.iter().rev().find_map(|(_, purpose)| named(purpose))
     }
 
-    pub fn notice(&self) -> Option<&str> {
-        self.notice
-            .as_ref()
-            .filter(|(_, since)| self.now.duration_since(*since) < NOTICE_TIME)
-            .map(|(text, _)| text.as_str())
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notice.as_ref().filter(|notice| self.now.duration_since(notice.since) < NOTICE_TIME)
     }
 
-    fn notify(&mut self, text: impl Into<String>) {
-        self.notice = Some((text.into(), self.now));
+    fn warn(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice { text: text.into(), is_good: false, since: self.now });
     }
 
-    pub fn is_animated(&self) -> bool {
-        self.player.playing || self.busy().is_some() || self.session == Session::Loading || self.notice().is_some()
+    fn tell(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice { text: text.into(), is_good: true, since: self.now });
+    }
+
+    // ---- From other threads ----
+
+    pub fn news(&mut self, news: News) {
+        match news {
+            News::Timing { song, result } => {
+                if song != self.songbook.song {
+                    return;
+                }
+                self.songbook.timing = match result {
+                    Ok(Some(timing)) => Answer::Found(timing),
+                    Ok(None) => Answer::Missing("LRCLIB has no timing for this recording".into()),
+                    Err(reason) => Answer::Missing(clean_text(&reason)),
+                };
+                self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
+                self.motion.turn_page();
+            }
+            News::Newest(result) => self.newest(result),
+            News::Downloaded(share) => {
+                if let Update::Installing { percent, .. } = &mut self.update {
+                    *percent = share;
+                }
+            }
+            News::Installed(Ok(version)) => {
+                self.update = Update::Installed(version.clone());
+                if self.overlay == Some(Overlay::Update) {
+                    self.exit = Some(Exit::Restart);
+                } else {
+                    self.tell(format!(
+                        "Version {version} is installed. Press u to restart into it, or just keep listening."
+                    ));
+                }
+            }
+            News::Installed(Err(reason)) => {
+                if let Update::Installing { version, .. } = &self.update {
+                    self.update = Update::Available(version.clone());
+                }
+                if self.overlay == Some(Overlay::Update) {
+                    self.overlay = None;
+                }
+                self.warn(format!("The update failed: {}", clean_text(&reason)));
+            }
+            News::NotSaved(reason) => {
+                if let Some(Exit::StartOver { .. }) = self.exit {
+                    self.exit = None;
+                    self.settings.keychain = !self.settings.keychain;
+                }
+                self.warn(format!("Your settings can't be saved: {reason}"));
+            }
+        }
+    }
+
+    fn newest(&mut self, result: Result<Option<String>, String>) {
+        let was_asked = std::mem::take(&mut self.wants_newest);
+        match result {
+            Ok(Some(version)) if self.update == Update::None => {
+                self.update = Update::Available(version);
+                let is_time = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .is_ok_and(|now| now.as_secs() >= self.settings.ask_again_at);
+                match self.settings.updates {
+                    Updates::Automatic if !was_asked => self.install(),
+                    _ => self.asks_for_update = was_asked || is_time,
+                }
+            }
+            Ok(None) if was_asked => self.tell("You have the newest version."),
+            Err(reason) if was_asked => self.warn(clean_text(&reason)),
+            // Not worth disturbing anyone.
+            _ => {}
+        }
+    }
+
+    fn install(&mut self) {
+        if let Update::Available(version) = &self.update {
+            let version = version.clone();
+            self.jobs.push(Job::Install(version.clone()));
+            self.update = Update::Installing { version, percent: 0 };
+        }
     }
 
     // ---- From the user ----
@@ -312,6 +644,7 @@ impl App {
     }
 
     fn key(&mut self, mut key: KeyEvent) {
+        self.last_key = Some(self.now);
         // This is what Enter turns into when it is typed while ytmcli still starts.
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('j') {
             key = KeyCode::Enter.into();
@@ -320,9 +653,15 @@ impl App {
         if control && key.code == KeyCode::Char('c') {
             return self.act(Action::Quit);
         }
-        if self.help {
-            self.help = false;
-            return;
+        // Function keys work everywhere, even while typing.
+        match key.code {
+            KeyCode::F(7) => return self.act(Action::Previous),
+            KeyCode::F(8) => return self.act(Action::Toggle),
+            KeyCode::F(9) => return self.act(Action::Next),
+            _ => {}
+        }
+        if let Some(overlay) = self.overlay {
+            return self.overlay_key(overlay, key.code);
         }
         if self.editing && self.edit(key.code, control) {
             return;
@@ -342,11 +681,12 @@ impl App {
             KeyCode::Char('s') => Action::Shuffle,
             KeyCode::Char('r') => Action::Repeat,
             KeyCode::Char('/') => Action::EditSearch,
-            KeyCode::Char('1') => Action::Show(Tab::Search),
-            KeyCode::Char('2') => Action::Show(Tab::Queue),
-            KeyCode::Char('3') => Action::Show(Tab::Playlists),
+            KeyCode::Char('1') | KeyCode::F(1) => Action::Show(Tab::Search),
+            KeyCode::Char('2') | KeyCode::F(2) => Action::Show(Tab::Queue),
+            KeyCode::Char('3') | KeyCode::F(3) => Action::Show(Tab::Playlists),
+            KeyCode::Char('4') | KeyCode::F(4) => Action::Show(Tab::Lyrics),
             KeyCode::Tab => Action::Show(self.tab.step(1)),
-            KeyCode::BackTab => Action::Show(self.tab.step(2)),
+            KeyCode::BackTab => Action::Show(self.tab.step(Tab::ALL.len() - 1)),
             KeyCode::Up | KeyCode::Char('k') => Action::Move(-1),
             KeyCode::Down | KeyCode::Char('j') => Action::Move(1),
             KeyCode::PageUp => Action::Move(-page),
@@ -355,14 +695,73 @@ impl App {
             KeyCode::End | KeyCode::Char('G') => Action::Move(isize::MAX),
             KeyCode::Enter => Action::Activate,
             KeyCode::Char('p') => Action::PlayAll,
-            KeyCode::Esc | KeyCode::Backspace => Action::Back,
+            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('f') => Action::Back,
             KeyCode::Char('i') => Action::SignIn,
+            KeyCode::Char('o') => Action::AskSignOut,
             KeyCode::Char('w') => Action::OpenWindow,
+            KeyCode::Char('t') => Action::ExactLyrics,
+            KeyCode::Char('u') => Action::Update,
+            KeyCode::Char(',') => Action::Settings,
             KeyCode::Char('?') => Action::Help,
             KeyCode::Char('q') => Action::Quit,
             KeyCode::Char('d') => Action::Detach,
             _ => return,
         });
+    }
+
+    /// The buttons of an overlay, in the order that the arrow keys visit them.
+    pub fn choices(&self, overlay: Overlay) -> &'static [Action] {
+        match (overlay, &self.update) {
+            (Overlay::Help, _) => &[],
+            (Overlay::SignOut, _) => &[Action::SignOut, Action::Close],
+            (Overlay::Keychain { .. }, _) => {
+                &[Action::KeepSignIn { in_keychain: false }, Action::KeepSignIn { in_keychain: true }, Action::Close]
+            }
+            (Overlay::Settings, _) if self.has_keychain => {
+                &[Action::ExactLyrics, Action::NextUpdates, Action::AskKeychain]
+            }
+            (Overlay::Settings, _) => &[Action::ExactLyrics, Action::NextUpdates],
+            (Overlay::Update, Update::Installing { .. }) => &[Action::Close],
+            (Overlay::Update, _) => &[Action::Install, Action::Later, Action::AlwaysInstall],
+        }
+    }
+
+    fn open_overlay(&mut self, overlay: Overlay) {
+        self.overlay = Some(overlay);
+        self.overlay_since = self.now;
+        self.focus = 0;
+    }
+
+    fn overlay_key(&mut self, overlay: Overlay, code: KeyCode) {
+        if overlay == Overlay::Update && self.now.duration_since(self.overlay_since) < DIALOG_GUARD {
+            return;
+        }
+        let choices = self.choices(overlay);
+        let step = |by: usize| (self.focus + by) % choices.len().max(1);
+        match (overlay, code) {
+            (Overlay::Help, _) => self.act(Action::Close),
+            (_, KeyCode::Right | KeyCode::Down | KeyCode::Tab) => self.focus = step(1),
+            (_, KeyCode::Left | KeyCode::Up | KeyCode::BackTab) => self.focus = step(choices.len().max(1) - 1),
+            // Space usually plays, so it must not confirm anything important.
+            (_, KeyCode::Enter) | (Overlay::Settings, KeyCode::Char(' ')) => {
+                if let Some(action) = choices.get(self.focus) {
+                    self.act(*action);
+                }
+            }
+            (Overlay::SignOut, KeyCode::Char('y')) => self.act(Action::SignOut),
+            (Overlay::Settings, KeyCode::Char('t')) => self.act(Action::ExactLyrics),
+            (Overlay::Settings, KeyCode::Char('u')) => self.act(Action::NextUpdates),
+            (Overlay::Settings, KeyCode::Char('k')) if self.has_keychain => self.act(Action::AskKeychain),
+            (Overlay::Keychain { .. }, KeyCode::Char('1')) => self.act(Action::KeepSignIn { in_keychain: false }),
+            (Overlay::Keychain { .. }, KeyCode::Char('2')) => self.act(Action::KeepSignIn { in_keychain: true }),
+            (Overlay::Update, KeyCode::Char('u')) => self.act(Action::Install),
+            (Overlay::Update, KeyCode::Char('l') | KeyCode::Esc) if choices.contains(&Action::Later) => {
+                self.act(Action::Later);
+            }
+            (Overlay::Update, KeyCode::Char('a')) => self.act(Action::AlwaysInstall),
+            (_, KeyCode::Esc | KeyCode::Char('n' | 'q' | ',')) => self.act(Action::Close),
+            _ => {}
+        }
     }
 
     /// Handles a key for the search field. Returns false for keys that keep
@@ -409,7 +808,9 @@ impl App {
             (MouseEventKind::ScrollDown, Some((TargetKind::Volume, _))) => self.act(Action::VolumeBy(-VOLUME_STEP)),
             (MouseEventKind::ScrollUp, _) => self.act(Action::Scroll(-3)),
             (MouseEventKind::ScrollDown, _) => self.act(Action::Scroll(3)),
-            (MouseEventKind::Down(MouseButton::Left), _) if self.help => self.help = false,
+            (MouseEventKind::Down(MouseButton::Left), None) if self.overlay == Some(Overlay::Help) => {
+                self.act(Action::Close);
+            }
             (MouseEventKind::Down(MouseButton::Left), Some((kind, area))) => match kind {
                 TargetKind::Button(action) => self.act(action),
                 TargetKind::Progress => self.act(Action::SeekTo((share(area) * self.player.duration).floor())),
@@ -439,16 +840,26 @@ impl App {
 
     pub fn act(&mut self, action: Action) {
         let simple = |app: &mut Self, command| app.send(command, Purpose::Other);
+        self.motion.press(action);
         match action {
             Action::Toggle if self.player.track.is_none() => self.play_something(),
             Action::Toggle => simple(self, Command::Toggle),
-            Action::Next => simple(self, Command::Next),
-            Action::Previous => simple(self, Command::Previous),
+            Action::Next | Action::Previous => {
+                let (command, direction) =
+                    if action == Action::Next { (Command::Next, 1.0) } else { (Command::Previous, -1.0) };
+                if self.player.track.is_some() {
+                    self.motion.wind(direction);
+                }
+                simple(self, command);
+            }
             Action::SeekBy(seconds) if self.player.track.is_some() => {
-                self.player.position = (self.player.position + seconds).clamp(0.0, self.player.duration);
+                self.jump_to(self.position() + seconds);
                 simple(self, Command::SeekBy(seconds));
             }
-            Action::SeekTo(seconds) if self.player.track.is_some() => simple(self, Command::SeekTo(seconds)),
+            Action::SeekTo(seconds) if self.player.track.is_some() => {
+                self.jump_to(seconds);
+                simple(self, Command::SeekTo(seconds));
+            }
             Action::SeekBy(_) | Action::SeekTo(_) => {}
             Action::VolumeBy(by) => {
                 let volume = (i16::from(self.player.volume) + by).clamp(0, 100) as u8;
@@ -458,18 +869,23 @@ impl App {
                 if self.player.track.is_some() {
                     // Shown at once, so that quick key presses add up.
                     self.player.volume = volume;
+                    self.motion.volume_changed = Some(self.now);
                     simple(self, Command::SetVolume(volume));
                 } else {
-                    self.notify("Play something first, then set the volume.");
+                    self.warn("Play something first, then set the volume.");
                 }
             }
             Action::Shuffle => simple(self, Command::Shuffle),
             Action::Repeat => simple(self, Command::Repeat),
             Action::Show(tab) => {
+                if tab != self.tab {
+                    self.motion.turn_page();
+                }
                 self.tab = tab;
                 self.editing =
                     tab == Tab::Search && self.results.items.is_empty() && !self.is_pending(&Purpose::Search);
                 self.load_playlists();
+                self.load_lyrics();
             }
             Action::EditSearch => {
                 self.tab = Tab::Search;
@@ -491,16 +907,108 @@ impl App {
             }
             Action::Activate => self.activate(),
             Action::PlayAll => self.play_all(),
-            Action::Back if self.tab == Tab::Playlists => self.open = None,
-            Action::Back => {}
-            Action::SignIn if self.session == Session::SignedIn => {
-                self.notify("You are signed in. `ytmcli logout` signs out.")
+            Action::Back => match self.tab {
+                Tab::Playlists => self.open = None,
+                Tab::Lyrics => self.songbook.reading = None,
+                Tab::Search | Tab::Queue => {}
+            },
+            Action::SignIn if matches!(self.session, Session::SignedIn { .. }) => {
+                self.tell("You are signed in. Press o to sign out.");
             }
+            Action::SignIn if self.has_keychain && self.session == Session::SignedOut => self.ask_keychain(true),
             Action::SignIn => simple(self, Command::SignIn),
+            Action::AskKeychain => self.ask_keychain(matches!(self.session, Session::SignedIn { .. })),
+            Action::KeepSignIn { in_keychain } => {
+                let sign_in = self.overlay.take() == Some(Overlay::Keychain { sign_in: true });
+                if in_keychain != self.settings.keychain {
+                    self.settings.keychain = in_keychain;
+                    self.jobs.push(Job::SaveSettings);
+                    self.exit = Some(Exit::StartOver { sign_in });
+                } else if sign_in && self.session == Session::SignedOut {
+                    simple(self, Command::SignIn);
+                }
+            }
+            Action::AskSignOut if matches!(self.session, Session::SignedIn { .. }) => {
+                self.open_overlay(Overlay::SignOut);
+            }
+            Action::AskSignOut => self.tell("You are not signed in. Press i to sign in."),
+            Action::SignOut => {
+                self.overlay = None;
+                self.is_signing_out = true;
+                self.tell("Signing out…");
+                simple(self, Command::SignOut);
+            }
             Action::OpenWindow => simple(self, Command::ShowWindow),
-            Action::Help => self.help = !self.help,
+            Action::Help => self.open_overlay(Overlay::Help),
+            Action::Settings => self.open_overlay(Overlay::Settings),
+            Action::ExactLyrics => {
+                self.settings.exact_lyrics = !self.settings.exact_lyrics;
+                self.jobs.push(Job::SaveSettings);
+                // Turning it on again is also a way to try again.
+                if let Answer::Missing(_) = self.songbook.timing {
+                    self.songbook.timing = Answer::NotAsked;
+                }
+                self.load_lyrics();
+                self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
+                self.tell(match self.settings.exact_lyrics {
+                    true => "Exact timing is on. LRCLIB is told which songs you open the lyrics for.",
+                    false => "Exact timing is off. The lyrics only follow roughly.",
+                });
+            }
+            Action::NextUpdates => {
+                self.settings.updates = self.settings.updates.next();
+                self.jobs.push(Job::SaveSettings);
+            }
+            Action::Update => self.show_update(),
+            Action::Install => {
+                self.install();
+                self.focus = 0;
+            }
+            Action::Later => {
+                self.overlay = None;
+                let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+                self.settings.ask_again_at = now + LATER;
+                self.jobs.push(Job::SaveSettings);
+                self.tell("All right. Press u whenever you want the update.");
+            }
+            Action::AlwaysInstall => {
+                self.settings.updates = match self.settings.updates {
+                    Updates::Automatic => Updates::Ask,
+                    _ => Updates::Automatic,
+                };
+                self.jobs.push(Job::SaveSettings);
+            }
+            Action::Close => self.overlay = None,
             Action::Quit => self.exit = Some(Exit::Quit),
             Action::Detach => self.exit = Some(Exit::Detach),
+        }
+    }
+
+    fn ask_keychain(&mut self, sign_in: bool) {
+        self.open_overlay(Overlay::Keychain { sign_in });
+        self.focus = usize::from(self.settings.keychain);
+    }
+
+    /// Shown at once instead of when the engine has done it.
+    fn jump_to(&mut self, position: f64) {
+        self.motion.wind(position - self.position());
+        self.player.position = position.clamp(0.0, self.player.duration);
+        self.player_since = self.now;
+        self.songbook.reading = None;
+    }
+
+    fn show_update(&mut self) {
+        match &self.update {
+            Update::Installed(_) => self.exit = Some(Exit::Restart),
+            Update::Available(_) | Update::Installing { .. } => self.open_overlay(Overlay::Update),
+            Update::None if !self.can_update => {
+                self.tell("This copy was built from its source, so it can't update itself.");
+            }
+            Update::None => {
+                self.wants_newest = true;
+                self.jobs.push(Job::CheckForUpdate);
+                self.tell("Looking for a new version…");
+            }
         }
     }
 
@@ -510,11 +1018,12 @@ impl App {
             Tab::Search => !self.results.items.is_empty(),
             Tab::Queue => !self.queue.items.is_empty(),
             Tab::Playlists => self.open.is_some() || self.playlists.as_ref().is_some_and(|list| !list.items.is_empty()),
+            Tab::Lyrics => false,
         };
         match (has_song, self.tab == Tab::Playlists && self.open.is_none()) {
             (true, true) => self.play_all(),
             (true, false) => self.activate(),
-            _ => self.notify("Nothing to play yet. Press / to search."),
+            _ => self.warn("Nothing to play yet. Press / to search."),
         }
     }
 
@@ -536,9 +1045,18 @@ impl App {
                 }
                 return;
             }
+            (Tab::Lyrics, _) => return self.sing_from_here(),
         };
         if let Some(command) = command {
             self.send(command, Purpose::Start);
+        }
+    }
+
+    /// Jumps to the line that the user is reading. Estimates are too rough for that.
+    fn sing_from_here(&mut self) {
+        let Songbook { words: Some(words), reading: Some(line), .. } = &self.songbook else { return };
+        if words.is_exact {
+            self.act(Action::SeekTo(words.lines[*line].start));
         }
     }
 
@@ -559,6 +1077,7 @@ impl App {
             (Tab::Playlists, Some(open), _) => act(&mut open.tracks),
             (Tab::Playlists, None, Some(playlists)) => act(playlists),
             (Tab::Playlists, None, None) => {}
+            (Tab::Lyrics, ..) => act(&mut self.songbook),
         }
     }
 }
@@ -569,7 +1088,7 @@ impl Purpose {
     }
 }
 
-/// Lets the three lists, which hold different things, move alike.
+/// Lets everything that scrolls, whatever it holds, move alike.
 trait Movable {
     fn jump(&mut self, to: usize, height: usize);
     fn step(&mut self, by: isize, height: usize);
@@ -591,11 +1110,26 @@ impl<T> Movable for List<T> {
     }
 }
 
+impl Movable for Songbook {
+    fn jump(&mut self, to: usize, _: usize) {
+        self.reading = Some(to);
+    }
+
+    fn step(&mut self, by: isize, _: usize) {
+        self.read(by);
+    }
+
+    fn roll(&mut self, by: isize, _: usize) {
+        self.read(by.signum());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{theme::THEMES, ui};
     use ratatui::{Terminal, backend::TestBackend};
+    use ytmcli_protocol::Lyrics;
 
     fn track(id: &str, title: &str) -> Track {
         Track {
@@ -615,6 +1149,10 @@ mod tests {
         Player { track: Some(track("id0", "Song 0")), playing: true, duration: 180.0, volume: 50, ..Player::default() }
     }
 
+    fn words(lines: &[&str]) -> Lyrics {
+        Lyrics { lines: lines.iter().map(|line| line.to_string()).collect(), source: "Source: Someone".into() }
+    }
+
     /// An app together with the engine and terminal it believes to have.
     struct Stage {
         app: App,
@@ -624,7 +1162,8 @@ mod tests {
 
     impl Stage {
         fn new(width: u16, height: u16) -> Self {
-            let mut app = App::new(Instant::now());
+            let mut app = App::new(Instant::now(), Settings::default(), false);
+            app.has_keychain = false;
             app.engine_message(EngineMessage::Session(Session::SignedOut));
             Self { app, terminal: Terminal::new(TestBackend::new(width, height)).unwrap(), last_id: 0 }
         }
@@ -674,6 +1213,15 @@ mod tests {
             let kind = MouseEventKind::Down(MouseButton::Left);
             self.app.terminal_event(Event::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }));
             self.sent()
+        }
+
+        /// Lets time pass, as the event loop does.
+        fn wait(&mut self, time: Duration) {
+            self.app.advance(self.app.now + time);
+        }
+
+        fn sign_in(&mut self, premium: bool) {
+            self.app.engine_message(EngineMessage::Session(Session::SignedIn { premium }));
         }
 
         fn with_results(count: usize) -> Self {
@@ -747,8 +1295,8 @@ mod tests {
         let mut stage = Stage::with_results(5);
         stage.app.engine_message(EngineMessage::Player(playing()));
         assert_eq!(stage.click("PAUSE"), [Command::Toggle]);
-        assert_eq!(stage.click("►► "), [Command::Next]);
-        assert_eq!(stage.click("◄◄"), [Command::Previous]);
+        assert_eq!(stage.click("NEXT ►►"), [Command::Next]);
+        assert_eq!(stage.click("◄◄ BACK"), [Command::Previous]);
         assert_eq!(stage.click("SIGN IN"), [Command::SignIn]);
         assert_eq!(stage.click("2 QUEUE"), []);
         assert_eq!(stage.app.tab, Tab::Queue);
@@ -789,7 +1337,7 @@ mod tests {
         stage.press(KeyCode::Esc);
         assert_eq!(stage.typed("3"), []);
         assert!(stage.screen().contains("Sign in with Google"));
-        stage.app.engine_message(EngineMessage::Session(Session::SignedIn));
+        stage.app.engine_message(EngineMessage::Session(Session::SignedIn { premium: false }));
         assert_eq!(stage.sent(), [Command::Playlists]);
         let playlist = Playlist { id: "PL1".into(), title: "Road trip".into(), detail: String::new() };
         stage.answer(1, Ok(Reply::Playlists(vec![playlist])));
@@ -834,7 +1382,13 @@ mod tests {
     fn every_window_size_can_be_drawn() {
         for (width, height) in [(1, 1), (39, 11), (40, 12), (41, 13), (60, 16), (83, 24), (84, 24), (84, 23), (200, 60)]
         {
-            for session in [Session::Loading, Session::SignedOut, Session::NeedsAttention, Session::WindowOpen] {
+            for session in [
+                Session::Loading,
+                Session::SignedOut,
+                Session::SignedIn { premium: true },
+                Session::NeedsAttention,
+                Session::WindowOpen,
+            ] {
                 let mut stage = Stage::new(width, height);
                 stage.app.engine_message(EngineMessage::Session(session));
                 let long = "とても長い曲名 ".repeat(20);
@@ -843,12 +1397,287 @@ mod tests {
                 stage.screen();
                 stage.app.results.items = vec![track("a", &long); 80];
                 stage.app.searched = Some(long);
+                stage.app.songbook.lyrics = Answer::Found(words(&["a", "", &"très long ".repeat(40)]));
+                stage.app.update = Update::Available("9.9.9".into());
                 for tab in Tab::ALL {
                     stage.app.act(Action::Show(tab));
-                    stage.app.help = !stage.app.help;
-                    stage.screen();
+                    for overlay in [
+                        None,
+                        Some(Overlay::Help),
+                        Some(Overlay::SignOut),
+                        Some(Overlay::Settings),
+                        Some(Overlay::Update),
+                    ] {
+                        stage.app.overlay = overlay;
+                        stage.wait(Duration::from_millis(200));
+                        stage.screen();
+                    }
+                    stage.app.overlay = None;
                 }
             }
         }
+    }
+
+    #[test]
+    fn signing_out_asks_first() {
+        let mut stage = Stage::with_results(1);
+        assert_eq!(stage.typed("o"), []);
+        assert!(stage.app.overlay.is_none() && stage.screen().contains("You are not signed in"));
+        stage.sign_in(false);
+        stage.wait(NOTICE_TIME);
+        assert!(!stage.screen().contains("PREMIUM"));
+        assert_eq!(stage.click("o SIGN OUT"), []);
+        assert!(stage.screen().contains("Sign out of your Google account?"));
+        assert_eq!(stage.press(KeyCode::Esc), []);
+        assert!(stage.app.overlay.is_none());
+        stage.typed("o");
+        // Nothing behind the question reacts.
+        assert_eq!(stage.typed("sr "), []);
+        assert_eq!(stage.press(KeyCode::Enter), [Command::SignOut]);
+        stage.app.engine_message(EngineMessage::Session(Session::Loading));
+        stage.app.engine_message(EngineMessage::Session(Session::SignedOut));
+        assert!(stage.screen().contains("You are signed out."));
+    }
+
+    #[test]
+    fn premium_gets_a_badge() {
+        let mut stage = Stage::with_results(1);
+        stage.sign_in(true);
+        assert!(stage.screen().contains("★ PREMIUM"));
+    }
+
+    #[test]
+    fn music_keys_work_even_while_typing() {
+        let mut stage = Stage::new(100, 30);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        stage.typed("abc");
+        assert_eq!(stage.press(KeyCode::F(8)), [Command::Toggle]);
+        assert_eq!(stage.press(KeyCode::F(9)), [Command::Next]);
+        assert_eq!(stage.press(KeyCode::F(7)), [Command::Previous]);
+        stage.press(KeyCode::F(2));
+        assert_eq!((stage.app.tab, stage.app.input.text().as_str()), (Tab::Queue, "abc"));
+    }
+
+    #[test]
+    fn lyrics_load_when_someone_looks_and_follow_the_song() {
+        let mut stage = Stage::with_results(1);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        assert_eq!(stage.sent(), []);
+        assert_eq!(stage.typed("4"), [Command::Lyrics("id0".into())]);
+        assert!(stage.screen().contains("Looking for the lyrics"));
+        stage.answer(2, Ok(Reply::Lyrics(words(&["First line", "Second line", "Third line"]))));
+        assert_eq!(stage.app.jobs, [], "nobody else hears about the song");
+        stage.app.engine_message(EngineMessage::Player(Player { position: 90.0, ..playing() }));
+        stage.wait(Duration::from_millis(50));
+        assert_eq!(stage.app.songbook.current, Some(1));
+        let screen = stage.screen();
+        assert!(screen.contains("Second line") && screen.contains("Source: Someone") && screen.contains("ESTIMATED"));
+        // The music moves on between two reports of the engine.
+        stage.wait(Duration::from_millis(900));
+        assert!((stage.app.position() - 90.95).abs() < 0.01);
+        // Another song has other lyrics.
+        let next = Player { track: Some(track("id1", "Song 1")), ..playing() };
+        stage.app.engine_message(EngineMessage::Player(next));
+        assert_eq!(stage.sent(), [Command::Lyrics("id1".into())]);
+        stage.answer(3, Err("YouTube Music has no lyrics for this song".into()));
+        assert!(stage.screen().contains("has no lyrics for this song."));
+    }
+
+    #[test]
+    fn exact_timing_has_to_be_turned_on() {
+        let mut stage = Stage::with_results(1);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        stage.typed("4");
+        stage.answer(2, Ok(Reply::Lyrics(words(&["First line", "Second line"]))));
+        stage.typed("t");
+        let song = Song { id: "id0".into(), title: "Song 0".into(), artist: "Artist".into(), length: 180.0 };
+        assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::FindTiming(song)]);
+        let timing = vec![(10.0, "First line".into()), (12.0, "Second line".into())];
+        stage.app.news(News::Timing { song: "id0".into(), result: Ok(Some(timing)) });
+        stage.app.engine_message(EngineMessage::Player(Player { position: 13.0, ..playing() }));
+        stage.wait(Duration::from_secs(1));
+        assert_eq!(stage.app.songbook.current, Some(1));
+        assert!(stage.screen().contains("EXACT"));
+        // A click on a line sings from there, and so does enter while reading.
+        assert_eq!(stage.click("First line"), [Command::SeekTo(10.0)]);
+        stage.press(KeyCode::Down);
+        assert_eq!(stage.press(KeyCode::Enter), [Command::SeekTo(12.0)]);
+        assert_eq!(stage.app.songbook.reading, None);
+        // Late news about another song changes nothing.
+        stage.app.news(News::Timing { song: "old".into(), result: Ok(None) });
+        assert!(stage.app.songbook.words.as_ref().unwrap().is_exact);
+        stage.typed("t");
+        assert!(!stage.app.songbook.words.as_ref().unwrap().is_exact);
+    }
+
+    /// An app that was installed and has just heard about a new version.
+    fn with_update(updates: Updates) -> Stage {
+        let mut stage = Stage::with_results(1);
+        stage.app.settings.updates = updates;
+        stage.app.can_update = true;
+        stage.app.next_check = Some(stage.app.now);
+        stage.wait(Duration::from_millis(50));
+        if updates != Updates::Off {
+            assert_eq!(stage.app.jobs, [Job::CheckForUpdate]);
+            stage.app.jobs.clear();
+            stage.app.news(News::Newest(Ok(Some("9.9.9".into()))));
+        }
+        stage.wait(Duration::from_millis(50));
+        stage
+    }
+
+    #[test]
+    fn a_new_version_asks_and_installs_itself() {
+        let mut stage = with_update(Updates::Ask);
+        assert!(stage.screen().contains("Version 9.9.9 is here!"));
+        // A key that was meant for something else.
+        stage.typed("u");
+        assert_eq!(stage.app.jobs, []);
+        stage.wait(DIALOG_GUARD);
+        assert_eq!(stage.click("u UPDATE NOW"), []);
+        assert_eq!(stage.app.jobs, [Job::Install("9.9.9".into())]);
+        // Asking twice changes nothing.
+        stage.typed("u");
+        assert_eq!(stage.app.jobs.len(), 1);
+        stage.app.news(News::Downloaded(42));
+        assert!(stage.screen().contains("42%"));
+        stage.app.news(News::Installed(Ok("9.9.9".into())));
+        assert_eq!(stage.app.exit, Some(Exit::Restart));
+    }
+
+    #[test]
+    fn later_means_later() {
+        let mut stage = with_update(Updates::Ask);
+        stage.wait(DIALOG_GUARD);
+        stage.click("l LATER");
+        assert!(stage.app.overlay.is_none() && stage.app.settings.ask_again_at > 0);
+        assert_eq!(stage.app.jobs, [Job::SaveSettings]);
+        stage.wait(NOTICE_TIME);
+        assert!(stage.screen().contains("u UPDATE"));
+        // The next start stays quiet, but the button is there.
+        let settings = stage.app.settings.clone();
+        stage.app = App::new(Instant::now(), settings, true);
+        stage.app.news(News::Newest(Ok(Some("9.9.9".into()))));
+        stage.wait(Duration::from_secs(5));
+        assert!(stage.app.overlay.is_none() && stage.screen().contains("u UPDATE"));
+    }
+
+    #[test]
+    fn the_question_waits_until_nobody_types() {
+        let mut stage = Stage::new(100, 30);
+        stage.typed("abb");
+        stage.app.news(News::Newest(Ok(Some("9.9.9".into()))));
+        stage.wait(Duration::from_millis(500));
+        assert!(stage.app.overlay.is_none());
+        stage.wait(CALM);
+        assert_eq!(stage.app.overlay, Some(Overlay::Update));
+    }
+
+    #[test]
+    fn automatic_updates_do_not_disturb() {
+        let mut stage = with_update(Updates::Automatic);
+        assert_eq!(stage.app.jobs, [Job::Install("9.9.9".into())]);
+        assert!(stage.app.overlay.is_none());
+        stage.app.news(News::Installed(Ok("9.9.9".into())));
+        assert_eq!(stage.app.exit, None);
+        assert!(stage.screen().contains("Version 9.9.9 is installed"));
+        stage.typed("u");
+        assert_eq!(stage.app.exit, Some(Exit::Restart));
+        let stage = with_update(Updates::Off);
+        assert_eq!((&stage.app.jobs[..], &stage.app.update), (&[][..], &Update::None));
+    }
+
+    #[test]
+    fn a_failed_update_can_be_tried_again() {
+        let mut stage = with_update(Updates::Ask);
+        stage.wait(DIALOG_GUARD);
+        stage.press(KeyCode::Enter);
+        stage.app.news(News::Installed(Err("the download is damaged".into())));
+        assert!(stage.screen().contains("The update failed: the download is damaged"));
+        assert_eq!(stage.app.update, Update::Available("9.9.9".into()));
+    }
+
+    #[test]
+    fn on_macos_signing_in_asks_where_that_is_kept() {
+        let mut stage = Stage::new(100, 30);
+        stage.app.has_keychain = true;
+        stage.app.editing = false;
+        assert_eq!(stage.typed("i"), []);
+        let screen = stage.screen();
+        assert!(screen.contains("▸ 1 Private folder") && screen.contains("RECOMMENDED"), "{screen}");
+        assert_eq!(stage.press(KeyCode::Enter), [Command::SignIn]);
+        assert!(stage.app.overlay.is_none() && stage.app.exit.is_none() && stage.app.jobs.is_empty());
+
+        // The other place needs another engine, which then signs in.
+        stage.typed("i");
+        stage.press(KeyCode::Down);
+        assert!(stage.screen().contains("ytmcli restarts for this and opens the sign-in window."));
+        assert_eq!(stage.press(KeyCode::Enter), []);
+        assert_eq!(stage.app.jobs, [Job::SaveSettings]);
+        assert_eq!(stage.app.exit, Some(Exit::StartOver { sign_in: true }));
+
+        // Without the choice on the disk, the new engine would not know it.
+        stage.app.news(News::NotSaved("disk full".into()));
+        assert!(stage.app.exit.is_none() && !stage.app.settings.keychain);
+    }
+
+    #[test]
+    fn the_keychain_can_be_chosen_later() {
+        let mut stage = Stage::new(100, 30);
+        stage.app.has_keychain = true;
+        stage.app.settings.keychain = true;
+        stage.app.editing = false;
+        stage.typed(",");
+        assert!(stage.screen().contains("‹ MACOS KEYCHAIN ›"));
+        stage.typed("k");
+        assert!(stage.screen().contains("▸ 2 macOS keychain"));
+        stage.press(KeyCode::Enter);
+        assert!(stage.app.overlay.is_none() && stage.app.exit.is_none() && stage.app.jobs.is_empty());
+
+        stage.sign_in(false);
+        stage.typed(",k");
+        assert_eq!(stage.click("Private folder"), []);
+        assert!(!stage.app.settings.keychain);
+        assert_eq!(stage.app.exit, Some(Exit::StartOver { sign_in: true }));
+    }
+
+    #[test]
+    fn a_restarted_player_signs_in_once() {
+        let mut stage = Stage::new(100, 30);
+        let session = |stage: &mut Stage, session| stage.app.engine_message(EngineMessage::Session(session));
+        stage.app.signs_in = true;
+        session(&mut stage, Session::Loading);
+        assert_eq!(stage.sent(), []);
+        session(&mut stage, Session::SignedOut);
+        assert_eq!(stage.sent(), [Command::SignIn]);
+        session(&mut stage, Session::WindowOpen);
+        session(&mut stage, Session::SignedOut);
+        assert_eq!(stage.sent(), []);
+    }
+
+    #[test]
+    fn a_hint_explains_why_macos_asks_for_a_password() {
+        let mut stage = Stage::new(100, 30);
+        (stage.app.has_keychain, stage.app.settings.keychain) = (true, true);
+        stage.app.engine_message(EngineMessage::Session(Session::Loading));
+        stage.wait(Duration::from_secs(3));
+        assert!(stage.app.notice().is_none());
+        stage.wait(Duration::from_secs(4));
+        assert!(stage.screen().contains("Choose Always Allow"));
+    }
+
+    #[test]
+    fn settings_change_by_key_and_by_mouse() {
+        let mut stage = Stage::with_results(1);
+        stage.app.can_update = true;
+        stage.typed(",");
+        stage.press(KeyCode::Down);
+        stage.press(KeyCode::Enter);
+        assert_eq!(stage.app.settings.updates, Updates::Automatic);
+        stage.click("Exact lyrics timing");
+        assert!(stage.app.settings.exact_lyrics);
+        assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::SaveSettings]);
+        stage.press(KeyCode::Esc);
+        assert!(stage.app.overlay.is_none());
     }
 }

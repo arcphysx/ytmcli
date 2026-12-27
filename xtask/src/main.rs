@@ -1,6 +1,8 @@
 //! Builds ytmcli and puts everything it needs into one folder.
 //!
 //! `cargo xtask build` does it with optimizations, `cargo xtask build --debug` without.
+//! `cargo xtask package` also makes the archive that a release offers for this
+//! kind of computer.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -13,10 +15,11 @@ const LOADER: &str = include_str!("loader.js");
 
 fn main() -> Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let release = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["build"] => true,
-        ["build", "--debug"] => false,
-        _ => bail!("usage: cargo xtask build [--debug]"),
+    let (release, archive) = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["build"] => (true, false),
+        ["build", "--debug"] => (false, false),
+        ["package"] => (true, true),
+        _ => bail!("usage: cargo xtask build [--debug], or cargo xtask package"),
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("xtask is inside the workspace")?;
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
@@ -30,14 +33,37 @@ fn main() -> Result<()> {
     }
     run(&mut build)?;
 
+    // From scratch, so that nothing old is left in it. Replacing a program in
+    // place would also crash a running copy.
     let output = target.join("ytmcli");
+    if output.exists() {
+        fs::remove_dir_all(&output)?;
+    }
     fs::create_dir_all(&output)?;
     package_engine(&output, &profile)?;
-    // Replacing a program in place would crash a running copy.
-    let program = output.join("ytmcli");
-    let _ = fs::remove_file(&program);
-    fs::copy(profile.join("ytmcli"), &program)?;
+    let program = output.join("ytm");
+    fs::copy(profile.join("ytm"), &program)?;
     println!("Built {}", program.display());
+    if archive { package(root, &target, &output) } else { Ok(()) }
+}
+
+/// Packs the folder. The names are the ones that `install.sh` and the updater ask for.
+fn package(root: &Path, target: &Path, folder: &Path) -> Result<()> {
+    let processor = match env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => bail!("there are no releases for {other} processors"),
+    };
+    fs::copy(root.join("LICENSE"), folder.join("LICENSE"))?;
+    // Chromium's licenses have to come with it.
+    let chromium = cef::sys::get_cef_dir().context("Chromium is missing")?;
+    fs::copy(chromium.join("CREDITS.html"), folder.join("CHROMIUM-LICENSES.html"))?;
+    let archive = target.join(format!("ytmcli-{}-{processor}.tar.gz", env::consts::OS));
+    let mut pack = Command::new("tar");
+    // Without this, macOS adds a hidden file for every other one.
+    pack.env("COPYFILE_DISABLE", "1");
+    run(pack.arg("-czf").arg(&archive).arg("-C").arg(target).arg("ytmcli"))?;
+    println!("Packed {}", archive.display());
     Ok(())
 }
 
@@ -86,10 +112,6 @@ fn package_engine(output: &Path, profile: &Path) -> Result<()> {
     const NAME: &str = "ytmcli-engine";
     let version = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
     let info = BundleInfo::new(NAME, "ytmcli.engine", "ytmcli", "en", version);
-    let app = output.join(format!("{NAME}.app"));
-    if app.exists() {
-        fs::remove_dir_all(&app)?;
-    }
     let app = bundle(output, profile, NAME, "ytmcli-engine-helper", None, info)?;
     // Without this, a Dock icon would appear whenever the engine starts.
     let path = app.join("Contents/Info.plist");
@@ -102,9 +124,6 @@ fn package_engine(output: &Path, profile: &Path) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn package_engine(output: &Path, profile: &Path) -> Result<()> {
     let engine = output.join("engine");
-    if engine.exists() {
-        fs::remove_dir_all(&engine)?;
-    }
     cef::build_util::linux::bundle(&engine, profile, "ytmcli-engine")?;
     // Chromium comes with more than 2 GB of debugging information.
     run(Command::new("strip").arg("--strip-unneeded").arg(engine.join("libcef.so")))?;

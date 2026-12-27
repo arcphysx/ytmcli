@@ -52,10 +52,11 @@ pub fn run_browser() -> anyhow::Result<()> {
     crate::mac::set_up_application();
 
     let engine = Arc::new(Engine::new(Host::default()));
+    let browser = paths::browser()?;
     let settings = Settings {
         windowless_rendering_enabled: 1,
-        root_cache_path: path_string(&home.join("browser")),
-        cache_path: path_string(&home.join("browser/profile")),
+        root_cache_path: path_string(&browser),
+        cache_path: path_string(&browser.join("profile")),
         log_file: path_string(&home.join("browser.log")),
         log_severity: LogSeverity::ERROR,
         // The page module reads a few English labels.

@@ -5,6 +5,30 @@ YouTube Music in your terminal, with the looks of an eighties cassette deck.
 ytmcli works with free YouTube Music. Sign in with Google and it uses your own
 account, including your playlists and your Premium subscription if you have one.
 
+Made by **Arcphysx**.
+
+## Install
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/arcphysx/ytmcli/main/install.sh | sh
+```
+
+The script finds out which version your computer needs, checks the download and
+puts everything into `~/.local`. It needs no administrator rights, except on
+systems such as Ubuntu 24.04, where it asks before it allows ytmcli to use the
+sandbox that protects you from web pages.
+
+The app is called ytmcli, its command is `ytm`. Type that to start it.
+
+ytmcli keeps itself up to date. It tells you about a new version and
+installs it when you choose **Update now**. In the settings (`,`) you can let it
+install new versions automatically, or turn this off. `ytm update` does it
+from the shell.
+
+To remove ytmcli, delete `~/.local/lib/ytmcli` and `~/.local/bin/ytm`.
+
 ## How it works
 
 ytmcli has its own browser, [Chromium](https://bitbucket.org/chromiumembedded/cef),
@@ -15,6 +39,13 @@ what that page is doing and presses its buttons for you.
   does not download music, skip adverts or unlock paid features.
 - **Your password stays with Google.** You sign in on Google's own page, in a
   normal browser window with an address bar. ytmcli reads nothing in that window.
+- **You choose how a Mac keeps your sign-in.** ytmcli asks when you sign in. A
+  private folder is the default and never asks for a password. The keychain is
+  safer against other programs and copied backups, but macOS then asks for your
+  password after every update of ytmcli. The settings can change it later.
+- **It talks to two other places, and says so.** It asks GitHub whether there is
+  a new version, unless you turn that off. If you turn on exact lyrics timing, it
+  asks [LRCLIB](https://lrclib.net) about the songs whose lyrics you open.
 - **Everything ytmcli adds is Rust.** The part that runs inside the page is
   compiled to WebAssembly, and only a short script to load it is JavaScript.
 
@@ -24,20 +55,21 @@ apply when you use it.
 ## Use
 
 ```sh
-ytmcli                    # the full-screen player
-ytmcli login              # sign in with Google, in a browser window
+ytm                    # the full-screen player
+ytm login              # sign in with Google, in a browser window
 
-ytmcli play get lucky     # play the best match
-ytmcli toggle             # pause or continue
-ytmcli next
-ytmcli volume +10
-ytmcli seek 1:30
-ytmcli playlist road trip # play one of your playlists by name
-ytmcli status --json      # for scripts and status bars
-ytmcli quit               # stop the music and the background player
+ytm play get lucky     # play the best match
+ytm toggle             # pause or continue
+ytm next
+ytm volume +10
+ytm seek 1:30
+ytm playlist road trip # play one of your playlists by name
+ytm lyrics             # print the words of the current song
+ytm status --json      # for scripts and status bars
+ytm quit               # stop the music and the background player
 ```
 
-`ytmcli --help` lists every command.
+`ytm --help` lists every command.
 
 In the full-screen player, everything can be clicked, and `?` shows the keys:
 
@@ -49,13 +81,36 @@ In the full-screen player, everything can be clicked, and `?` shows the keys:
 | `+` `-` | volume |
 | `s` `r` | shuffle, repeat |
 | `/` | search |
-| `1` `2` `3` | search, queue, playlists |
+| `1` `2` `3` `4` | search, queue, playlists, lyrics |
 | `↑` `↓` `enter` | choose and play |
 | `p` | play a whole playlist |
-| `i` | sign in with Google |
+| `t` `f` | lyrics: exact timing on or off, follow the music again |
+| `i` `o` | sign in with Google, sign out |
+| `,` | settings |
+| `u` | update ytmcli |
 | `w` | open YouTube Music in a window |
 | `d` | leave, the music keeps playing |
 | `q` | stop the music and quit |
+| `F1` to `F4` | the four tabs, even while typing |
+| `F7` `F8` `F9` | previous, play or pause, next, even while typing |
+
+Your keyboard's **media keys** and your headphones' buttons control the music
+too, whichever window is in front. So does the **Touch Bar** of older MacBooks,
+through its Now Playing button. If the Touch Bar shows function keys instead,
+iTerm2 labels them with what they do in ytmcli.
+
+### Lyrics
+
+The lyrics tab is a small karaoke stage. YouTube Music knows the words of many
+songs but not when each line is sung, so at first ytmcli can only estimate it.
+Press `t` for exact timing: the words then change colour as they are sung, with a
+ball that jumps along, and a click on a line plays from there.
+
+Exact timing comes from [LRCLIB](https://lrclib.net), a free community database.
+It is off until you turn it on, because LRCLIB is then told the title, artist and
+length of the songs whose lyrics you open.
+
+### Memory
 
 The background player needs about 1.5 GB of memory, as a browser with one busy
 tab does. It quits by itself after 30 minutes without music
@@ -80,7 +135,7 @@ folder `target/ytmcli`. Its parts belong together, so to install ytmcli, link to
 it instead of copying the program alone:
 
 ```sh
-ln -s "$PWD/target/ytmcli/ytmcli" ~/.local/bin/ytmcli   # or any other folder on your PATH
+ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm   # or any other folder on your PATH
 ```
 
 ### Linux
@@ -88,7 +143,8 @@ ln -s "$PWD/target/ytmcli/ytmcli" ~/.local/bin/ytmcli   # or any other folder on
 - ytmcli needs a graphical session (X11, or Wayland with XWayland), because its
   browser does. It does not run on a server over SSH.
 - Some systems, such as Ubuntu 24.04, block the sandbox that protects you from
-  web pages. ytmcli refuses to start without it. Allow it once after each build:
+  web pages. ytmcli refuses to start without it. The installer takes care of
+  that. For a copy that you build yourself, allow it once after each build:
 
   ```sh
   sudo chown root:root target/ytmcli/engine/chrome-sandbox
@@ -103,6 +159,10 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
+To publish a version, raise the number in `Cargo.toml`, commit, and push a tag
+such as `v0.2.0`. GitHub then builds it for all four kinds of computers, and
+installed copies offer it as an update.
+
 The hooks need [betterleaks](https://betterleaks.com). They
 stop commits that contain secrets, or your computer's or your own name.
 
@@ -114,11 +174,11 @@ stop commits that contain secrets, or your computer's or your own name.
 | `crates/protocol` | the messages between the three |
 | `xtask` | builds and packages everything |
 
-Your browser profile, including the Google session, lives in
+Your settings and the browser profile, including the Google session, live in
 `~/Library/Application Support/ytmcli` on macOS and `~/.local/share/ytmcli` on
-Linux. `ytmcli logout` signs out.
+Linux.
 
 ## License
 
-ytmcli is available under the [MIT License](LICENSE). The Chromium browser that
-the build adds has its own licenses.
+ytmcli is made by Arcphysx and available under the [MIT License](LICENSE). The
+Chromium browser that comes with it has its own licenses.

@@ -1,16 +1,19 @@
 //! The commands that print something and return to the shell.
 
 use crate::{
-    engine::{self, Engine},
+    engine::{self, Engine, HAS_KEYCHAIN},
+    settings::{PLACES, Settings},
     ui::clock,
+    update::{self, Installation},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
+use std::io::{IsTerminal, Write, stdin, stdout};
 use ytmcli_protocol::{Command, EngineMessage, Player, Playlist, Queue, Repeat, Reply, Session, Track};
 
 /// The engine, for commands that make no sense without music.
 fn running() -> Result<Engine> {
-    Engine::running()?.context("nothing is playing. Try `ytmcli play <song>`")
+    Engine::running()?.context("nothing is playing. Try `ytm play <song>`")
 }
 
 /// The engine, started if necessary.
@@ -88,6 +91,24 @@ pub fn queue() -> Result<()> {
 pub fn playlists() -> Result<()> {
     for Playlist { title, detail, .. } in playlists_of(&mut started()?)? {
         println!("{title}{}{detail}", if detail.is_empty() { "" } else { "  ·  " });
+    }
+    Ok(())
+}
+
+/// Prints the words of the song that is playing.
+pub fn lyrics() -> Result<()> {
+    let mut engine = running()?;
+    let (_, player) = status_of(&mut engine)?;
+    let track = player.track.filter(|track| !track.id.is_empty()).context("nothing is playing")?;
+    let Reply::Lyrics(lyrics) = engine.ask(Command::Lyrics(track.id.clone()))? else {
+        bail!("the engine gave an unexpected answer")
+    };
+    println!("{}\n", describe(&track));
+    for line in &lyrics.lines {
+        println!("{line}");
+    }
+    if !lyrics.source.is_empty() {
+        println!("\n{}", lyrics.source);
     }
     Ok(())
 }
@@ -177,18 +198,22 @@ pub fn status(as_json: bool) -> Result<()> {
     };
     let (session, player) = status_of(&mut engine)?;
     if as_json {
-        println!("{}", json!({ "running": true, "session": session, "player": player }));
+        let premium = session == Session::SignedIn { premium: true };
+        let session = match session {
+            Session::SignedIn { .. } => json!("signed_in"),
+            other => json!(other),
+        };
+        println!("{}", json!({ "running": true, "session": session, "premium": premium, "player": player }));
         return Ok(());
     }
     match &player.track {
         None => println!("Nothing is playing."),
         Some(track) => {
-            let state = if player.ad {
-                "Advert before"
-            } else if player.playing {
-                "Playing"
-            } else {
-                "Paused"
+            let state = match (player.ad, player.playing) {
+                (true, true) => "Advert before",
+                (true, false) => "Paused advert before",
+                (false, true) => "Playing",
+                (false, false) => "Paused",
             };
             println!("{state}: {}", describe(track));
             let repeat = match player.repeat {
@@ -204,9 +229,10 @@ pub fn status(as_json: bool) -> Result<()> {
         match session {
             Session::Loading => "YouTube Music is loading.",
             Session::SignedOut => "Not signed in.",
-            Session::SignedIn => "Signed in.",
+            Session::SignedIn { premium: true } => "Signed in, with YouTube Music Premium.",
+            Session::SignedIn { premium: false } => "Signed in.",
             Session::WindowOpen => "The browser window is open.",
-            Session::NeedsAttention => "Google is asking something. Run `ytmcli window` to answer it.",
+            Session::NeedsAttention => "Google is asking something. Run `ytm window` to answer it.",
             Session::Offline => "YouTube Music can't be reached.",
         }
     );
@@ -215,9 +241,15 @@ pub fn status(as_json: bool) -> Result<()> {
 
 pub fn login() -> Result<()> {
     let mut engine = started()?;
-    if engine.wait_until_loaded()? == Session::SignedIn {
+    if matches!(engine.wait_until_loaded()?, Session::SignedIn { .. }) {
         println!("You are already signed in.");
         return Ok(());
+    }
+    if HAS_KEYCHAIN && stdin().is_terminal() && stdout().is_terminal() && choose_place()? {
+        drop(engine);
+        engine::start_over()?;
+        engine = started()?;
+        engine.wait_until_loaded()?;
     }
     engine.ask(Command::SignIn)?;
     println!("Sign in inside the browser window. It closes by itself when you are done.");
@@ -226,7 +258,7 @@ pub fn login() -> Result<()> {
     loop {
         match engine.next()? {
             EngineMessage::Session(Session::WindowOpen) => has_opened = true,
-            EngineMessage::Session(Session::SignedIn) => break println!("You are signed in."),
+            EngineMessage::Session(Session::SignedIn { .. }) => break println!("You are signed in."),
             EngineMessage::Session(Session::SignedOut | Session::NeedsAttention) if has_opened => {
                 bail!("you are not signed in. The window was closed too early")
             }
@@ -235,6 +267,32 @@ pub fn login() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Asks where the sign-in is kept. Returns whether that is new.
+fn choose_place() -> Result<bool> {
+    let mut settings = Settings::load();
+    println!("Where should ytmcli keep your Google sign-in?\n");
+    for (number, (name, about)) in (1..).zip(PLACES) {
+        let note = if number == 1 { " (recommended)" } else { "" };
+        println!("  {number}  {name}{note}\n     {}\n     {}\n", about[0], about[1]);
+    }
+    print!("Choose 1 or 2 [{}]: ", if settings.keychain { 2 } else { 1 });
+    stdout().flush()?;
+    let mut answer = String::new();
+    stdin().read_line(&mut answer)?;
+    let in_keychain = match answer.trim() {
+        "" => settings.keychain,
+        "1" => false,
+        "2" => true,
+        _ => bail!("that is neither 1 nor 2"),
+    };
+    let is_new = in_keychain != settings.keychain;
+    if is_new {
+        settings.keychain = in_keychain;
+        settings.save().context("cannot save your choice")?;
+    }
+    Ok(is_new)
 }
 
 /// Forgets the Google account.
@@ -264,6 +322,23 @@ pub fn quit() -> Result<()> {
         engine.ask(Command::Quit)?;
         engine::wait_until_gone()?;
     }
+    Ok(())
+}
+
+/// Installs the newest version.
+pub fn update() -> Result<()> {
+    let installation = Installation::find()
+        .context("this copy was built from its source. Update that and build it again, or use the installer")?;
+    let Some(version) = update::newest()? else {
+        println!("You have the newest version, {}.", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    };
+    let in_use = Engine::running()?.map(|engine| engine.release).unwrap_or_default();
+    installation.install(version, &in_use, |percent| match percent {
+        100 => eprintln!("\rUnpacking version {version}…       "),
+        _ => eprint!("\rDownloading version {version}… {percent}%"),
+    })?;
+    println!("ytmcli {version} is installed.");
     Ok(())
 }
 

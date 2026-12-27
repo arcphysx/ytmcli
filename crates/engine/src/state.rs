@@ -36,13 +36,19 @@ struct State {
     player: Player,
     queue: Queue,
     page_ready: bool,
-    clients: HashMap<u64, Sender<EngineMessage>>,
+    clients: HashMap<u64, Client>,
     /// Requests the page is working on: page request ID to client and its request ID.
     running: HashMap<u64, (u64, u64)>,
     /// Requests that arrived before the page was ready.
     waiting: Vec<Request>,
     last_id: u64,
     last_active: Instant,
+}
+
+struct Client {
+    sender: Sender<EngineMessage>,
+    /// Whether this terminal shows the level meter.
+    meter: bool,
 }
 
 impl<B: Browser> Engine<B> {
@@ -73,7 +79,7 @@ impl<B: Browser> Engine<B> {
         let mut state = self.state();
         let id = state.next_id();
         let greeting = [
-            EngineMessage::Hello { version: VERSION },
+            EngineMessage::Hello { version: VERSION, app: env!("CARGO_PKG_VERSION").into() },
             EngineMessage::Session(state.session()),
             EngineMessage::Player(state.player.clone()),
             EngineMessage::Queue(state.queue.clone()),
@@ -81,14 +87,26 @@ impl<B: Browser> Engine<B> {
         for message in greeting {
             let _ = client.send(message);
         }
-        state.clients.insert(id, client);
+        state.clients.insert(id, Client { sender: client, meter: false });
         id
     }
 
     pub fn disconnect(&self, client: u64) {
         let mut state = self.state();
+        let had_meter = state.has_meter();
         state.clients.remove(&client);
         state.last_active = Instant::now();
+        self.update_meter(state, had_meter);
+    }
+
+    /// The page only measures the music while someone looks.
+    fn update_meter(&self, mut state: MutexGuard<'_, State>, before: bool) {
+        let wanted = state.has_meter();
+        if wanted != before && state.page_ready {
+            let id = state.next_id();
+            drop(state);
+            self.browser.send_to_page(Request { id, command: Command::Meter(wanted) });
+        }
     }
 
     pub fn request(&self, client: u64, Request { id, command }: Request) {
@@ -96,6 +114,14 @@ impl<B: Browser> Engine<B> {
         let reply = match command {
             Command::Status => Reply::Status { session: state.session(), player: state.player.clone() },
             Command::Queue => Reply::Queue(state.queue.clone()),
+            Command::Meter(on) => {
+                let before = state.has_meter();
+                if let Some(client) = state.clients.get_mut(&client) {
+                    client.meter = on;
+                }
+                state.reply(client, id, Ok(Reply::Done));
+                return self.update_meter(state, before);
+            }
             Command::SignIn | Command::ShowWindow | Command::SignOut | Command::Quit => {
                 state.reply(client, id, Ok(Reply::Done));
                 // The browser may call back into this object.
@@ -118,7 +144,7 @@ impl<B: Browser> Engine<B> {
                     }
                     Session::Offline => state.fail_all("YouTube Music can't be reached. Check your connection."),
                     Session::NeedsAttention => {
-                        state.fail_all("Google is asking you something first. Run `ytmcli window` to answer it.");
+                        state.fail_all("Google is asking you something first. Run `ytm window` to answer it.");
                     }
                     _ => state.waiting.push(request),
                 }
@@ -134,10 +160,13 @@ impl<B: Browser> Engine<B> {
         let Ok(message) = decode::<PageMessage>(text) else { return };
         let mut state = self.state();
         match message {
-            PageMessage::Ready { signed_in } => {
+            PageMessage::Ready { signed_in, premium } => {
                 state.page_ready = true;
-                state.set_session(if signed_in { Session::SignedIn } else { Session::SignedOut });
-                let waiting = std::mem::take(&mut state.waiting);
+                state.set_session(if signed_in { Session::SignedIn { premium } } else { Session::SignedOut });
+                let mut waiting = std::mem::take(&mut state.waiting);
+                if state.has_meter() {
+                    waiting.push(Request { id: state.next_id(), command: Command::Meter(true) });
+                }
                 drop(state);
                 waiting.into_iter().for_each(|request| self.browser.send_to_page(request));
             }
@@ -156,6 +185,11 @@ impl<B: Browser> Engine<B> {
             PageMessage::Queue(queue) => {
                 state.queue = queue.clone();
                 state.broadcast(&EngineMessage::Queue(queue));
+            }
+            PageMessage::Levels(levels) => {
+                for client in state.clients.values().filter(|client| client.meter) {
+                    let _ = client.sender.send(EngineMessage::Levels(levels.clone()));
+                }
             }
         }
     }
@@ -180,7 +214,7 @@ impl<B: Browser> Engine<B> {
         match session {
             Session::Offline => state.fail_all("YouTube Music can't be reached. Check your connection."),
             Session::NeedsAttention => {
-                state.fail_all("Google is asking you something first. Run `ytmcli window` to answer it.");
+                state.fail_all("Google is asking you something first. Run `ytm window` to answer it.");
             }
             _ => {}
         }
@@ -229,12 +263,16 @@ impl State {
 
     fn reply(&mut self, client: u64, id: u64, result: Result<Reply, String>) {
         if let Some(client) = self.clients.get(&client) {
-            let _ = client.send(EngineMessage::Response(Response { id, result }));
+            let _ = client.sender.send(EngineMessage::Response(Response { id, result }));
         }
     }
 
     fn broadcast(&mut self, message: &EngineMessage) {
-        self.clients.retain(|_, client| client.send(message.clone()).is_ok());
+        self.clients.retain(|_, client| client.sender.send(message.clone()).is_ok());
+    }
+
+    fn has_meter(&self) -> bool {
+        self.clients.values().any(|client| client.meter)
     }
 
     fn session(&self) -> Session {
@@ -306,7 +344,7 @@ mod tests {
     }
 
     fn ready(engine: &Engine<FakeBrowser>) {
-        engine.page_message(&encode(&PageMessage::Ready { signed_in: false }));
+        engine.page_message(&encode(&PageMessage::Ready { signed_in: false, premium: false }));
     }
 
     fn responses(receive: &Receiver<EngineMessage>) -> Vec<Response> {
@@ -374,11 +412,35 @@ mod tests {
         // After a sign-in, the page loads again before it knows the user.
         engine.window_opened();
         engine.window_closed(true);
-        engine.page_message(&encode(&PageMessage::Ready { signed_in: true }));
+        engine.page_message(&encode(&PageMessage::Ready { signed_in: true, premium: true }));
         let sessions =
             receive.try_iter().filter_map(|m| if let EngineMessage::Session(s) = m { Some(s) } else { None });
         use Session::{Loading, SignedIn, SignedOut, WindowOpen};
-        assert_eq!(sessions.collect::<Vec<_>>(), [WindowOpen, SignedOut, WindowOpen, Loading, SignedIn]);
+        assert_eq!(
+            sessions.collect::<Vec<_>>(),
+            [WindowOpen, SignedOut, WindowOpen, Loading, SignedIn { premium: true }]
+        );
+    }
+
+    #[test]
+    fn the_page_measures_only_while_someone_looks() {
+        let (engine, client, receive) = engine();
+        let (send, other) = channel();
+        let second = engine.connect(send);
+        engine.request(client, Request { id: 1, command: Command::Meter(true) });
+        assert!(engine.browser.take().is_empty());
+        ready(&engine);
+        assert_eq!(engine.browser.take(), ["page 3 Meter(true)"]);
+        engine.request(second, Request { id: 1, command: Command::Meter(true) });
+        engine.request(client, Request { id: 2, command: Command::Meter(false) });
+        assert!(engine.browser.take().is_empty());
+        receive.try_iter().count();
+        other.try_iter().count();
+        engine.page_message(&encode(&PageMessage::Levels(vec![1, 2])));
+        assert_eq!(receive.try_iter().count(), 0);
+        assert_eq!(other.try_iter().collect::<Vec<_>>(), [EngineMessage::Levels(vec![1, 2])]);
+        engine.disconnect(second);
+        assert_eq!(engine.browser.take(), ["page 4 Meter(false)"]);
     }
 
     #[test]

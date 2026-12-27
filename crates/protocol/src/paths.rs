@@ -28,8 +28,18 @@ pub fn create_home() -> io::Result<PathBuf> {
     Ok(home)
 }
 
+/// Everything that Chromium keeps, including the sign-in.
+pub fn browser() -> io::Result<PathBuf> {
+    Ok(home()?.join("browser"))
+}
+
 pub fn socket() -> io::Result<PathBuf> {
     Ok(home()?.join("engine.sock"))
+}
+
+/// The user's choices in the full-screen player.
+pub fn settings() -> io::Result<PathBuf> {
+    Ok(home()?.join("settings.json"))
 }
 
 pub fn log() -> io::Result<PathBuf> {

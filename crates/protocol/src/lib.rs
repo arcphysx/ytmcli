@@ -13,7 +13,7 @@ pub mod paths;
 
 /// Raised whenever a message changes shape, so that a running engine from an
 /// older build is replaced instead of misunderstood.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Track {
@@ -72,6 +72,16 @@ pub struct Queue {
     pub current: Option<usize>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Lyrics {
+    /// One entry per line. Verses are separated by empty lines.
+    #[serde(deserialize_with = "clean_all")]
+    pub lines: Vec<String>,
+    /// Who the lyrics come from, as YouTube Music credits it.
+    #[serde(deserialize_with = "clean")]
+    pub source: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Session {
@@ -79,7 +89,10 @@ pub enum Session {
     #[default]
     Loading,
     SignedOut,
-    SignedIn,
+    SignedIn {
+        /// The account has YouTube Music Premium.
+        premium: bool,
+    },
     /// The browser window is open and waiting for the user.
     WindowOpen,
     /// Google is showing a page, such as a consent form, that only the user can answer.
@@ -113,6 +126,10 @@ pub enum Command {
         playlist: Option<String>,
     },
     PlayQueueItem(usize),
+    /// Asks for the lyrics of the song with this ID.
+    Lyrics(String),
+    /// Turns [`EngineMessage::Levels`] on or off for this connection.
+    Meter(bool),
     /// Opens the browser window on Google's sign-in page.
     SignIn,
     SignOut,
@@ -136,6 +153,7 @@ pub enum Reply {
         tracks: Vec<Track>,
     },
     Playlists(Vec<Playlist>),
+    Lyrics(Lyrics),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,21 +175,26 @@ pub enum EngineMessage {
     /// Always the first message on a new connection.
     Hello {
         version: u32,
+        /// The engine's own release, such as `0.1.0`.
+        app: String,
     },
     Response(Response),
     Session(Session),
     Player(Player),
     Queue(Queue),
+    /// How loud each band of the music is right now, from bass to treble, 0 to 100.
+    Levels(Vec<u8>),
 }
 
 /// What the page module sends to the engine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageMessage {
-    Ready { signed_in: bool },
+    Ready { signed_in: bool, premium: bool },
     Response(Response),
     Player(Player),
     Queue(Queue),
+    Levels(Vec<u8>),
 }
 
 pub fn encode<T: Serialize>(message: &T) -> String {
@@ -197,6 +220,11 @@ fn is_invisible(c: char) -> bool {
 
 fn clean<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     String::deserialize(deserializer).map(|text| clean_text(&text))
+}
+
+fn clean_all<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let texts = Vec::<String>::deserialize(deserializer)?;
+    Ok(texts.iter().map(|text| clean_text(text)).collect())
 }
 
 #[cfg(test)]

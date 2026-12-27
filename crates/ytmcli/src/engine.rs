@@ -1,7 +1,9 @@
 //! Finds, starts and talks to the engine, which plays the music in the background.
 
+use crate::settings::Settings;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
+    collections::VecDeque,
     env, fs,
     fs::File,
     io,
@@ -16,6 +18,11 @@ use ytmcli_protocol::{
     Command, EngineMessage, Reply, Request, Response, Session, VERSION, clean_text, decode, encode, paths,
 };
 
+/// The version of this program. The engine carries the same one.
+const RELEASE: &str = env!("CARGO_PKG_VERSION");
+/// Whether the system asks before a program may use another one's saved keys.
+pub const HAS_KEYCHAIN: bool = cfg!(target_os = "macos");
+const KEYCHAIN_HINT: &str = ". If macOS asks for your password, choose Always Allow";
 const START_LIMIT: Duration = Duration::from_secs(20);
 const QUIT_LIMIT: Duration = Duration::from_secs(10);
 /// Longer than the page module takes to give up on anything.
@@ -25,6 +32,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(40);
 pub struct Engine {
     pub commands: Commands,
     pub messages: Messages,
+    /// Its version, such as `0.1.0`.
+    pub release: String,
 }
 
 /// Sends commands.
@@ -34,7 +43,11 @@ pub struct Commands {
 }
 
 /// Receives answers and news.
-pub struct Messages(BufReader<UnixStream>);
+pub struct Messages {
+    stream: BufReader<UnixStream>,
+    /// Read early, but still to be handed out.
+    early: VecDeque<EngineMessage>,
+}
 
 impl Commands {
     /// Returns the ID that the answer will carry.
@@ -48,12 +61,33 @@ impl Commands {
 impl Messages {
     /// Waits for the next message. `None` means that the engine has quit.
     pub fn next(&mut self) -> Result<Option<EngineMessage>> {
+        match self.early.pop_front() {
+            Some(message) => Ok(Some(message)),
+            None => self.read(),
+        }
+    }
+
+    /// Whether a song is loaded, playing or not. The engine says so right after its greeting.
+    fn has_song(&mut self) -> bool {
+        while let Ok(Some(message)) = self.read() {
+            let has_song =
+                if let EngineMessage::Player(player) = &message { Some(player.track.is_some()) } else { None };
+            self.early.push_back(message);
+            if let Some(has_song) = has_song {
+                return has_song;
+            }
+        }
+        false
+    }
+
+    fn read(&mut self) -> Result<Option<EngineMessage>> {
         let mut line = String::new();
-        match self.0.read_line(&mut line) {
+        match self.stream.read_line(&mut line) {
             Ok(0) => Ok(None),
             Ok(_) => decode(&line).map(Some).map_err(|error| anyhow!("the engine sent something unknown: {error}")),
             Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                bail!("YouTube Music did not answer")
+                let hint = if HAS_KEYCHAIN && Settings::load().keychain { KEYCHAIN_HINT } else { "" };
+                bail!("YouTube Music did not answer{hint}")
             }
             Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Ok(None),
             Err(error) => Err(error).context("lost the connection to the engine"),
@@ -62,20 +96,27 @@ impl Messages {
 }
 
 impl Engine {
-    /// Connects to the engine if it is running.
+    /// Connects to the engine if it is running. One from another version of
+    /// ytmcli makes room for its replacement, unless that would lose a song.
     pub fn running() -> Result<Option<Self>> {
+        Self::connect(|release, messages| release == RELEASE || messages.has_song())
+    }
+
+    fn connect(accept: impl Fn(&str, &mut Messages) -> bool) -> Result<Option<Self>> {
         let Ok(stream) = UnixStream::connect(paths::socket()?) else { return Ok(None) };
         stream.set_read_timeout(Some(ANSWER_LIMIT))?;
-        let messages = Messages(BufReader::new(stream.try_clone()?));
-        let mut engine = Self { commands: Commands { stream, last_id: 0 }, messages };
+        let messages = Messages { stream: BufReader::new(stream.try_clone()?), early: VecDeque::new() };
+        let mut engine = Self { commands: Commands { stream, last_id: 0 }, messages, release: String::new() };
         match engine.messages.next() {
-            Ok(Some(EngineMessage::Hello { version: VERSION })) => Ok(Some(engine)),
+            // After an update, the old engine keeps its song and queue until it is told to quit.
+            Ok(Some(EngineMessage::Hello { version: VERSION, app })) if accept(&app, &mut engine.messages) => {
+                Ok(Some(Self { release: app, ..engine }))
+            }
             // It is about to be gone.
             Ok(None) => {
                 wait_until_gone()?;
                 Ok(None)
             }
-            // It belongs to another version of ytmcli.
             _ => {
                 let _ = engine.commands.send(Command::Quit);
                 wait_until_gone()?;
@@ -92,12 +133,12 @@ impl Engine {
         let mut child = launch()?;
         let started = Instant::now();
         while started.elapsed() < START_LIMIT {
-            if let Some(engine) = Self::running()? {
+            if let Some(engine) = Self::connect(|_, _| true)? {
                 return Ok(engine);
             }
             if let Some(status) = child.try_wait()? {
                 // Another terminal may have started an engine at the same moment.
-                if let Some(engine) = Self::running()? {
+                if let Some(engine) = Self::connect(|_, _| true)? {
                     return Ok(engine);
                 }
                 bail!("the player engine stopped ({status}){}", last_log_line());
@@ -140,6 +181,19 @@ impl Engine {
     }
 }
 
+/// Stops the engine and forgets everything in its browser. The next one starts
+/// afresh, with the sign-in kept wherever the settings say.
+pub fn start_over() -> Result<()> {
+    if let Some(mut engine) = Engine::running()? {
+        engine.commands.send(Command::Quit)?;
+        wait_until_gone()?;
+    }
+    match fs::remove_dir_all(paths::browser()?) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error).context("cannot remove the old sign-in"),
+        _ => Ok(()),
+    }
+}
+
 /// Waits until a quitting engine has closed its socket.
 pub fn wait_until_gone() -> Result<()> {
     let path = paths::socket()?;
@@ -155,7 +209,12 @@ fn launch() -> Result<Child> {
     let program = program()?;
     paths::create_home().context("cannot create ytmcli's folder")?;
     let log = File::create(paths::log()?).context("cannot write the engine's log")?;
-    std::process::Command::new(&program)
+    let mut command = std::process::Command::new(&program);
+    if HAS_KEYCHAIN && !Settings::load().keychain {
+        // Chromium's way to leave the keychain alone.
+        command.arg("--use-mock-keychain");
+    }
+    command
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)

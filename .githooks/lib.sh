@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the hooks in this folder.
 #
 # The private terms are worked out on each contributor's own machine and are

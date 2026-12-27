@@ -30,6 +30,12 @@ pub struct Theme {
     pub ink: Color,
     /// From left to right along the progress bar and the cassette's stripe.
     pub gradient: [Color; 4],
+    /// The Premium badge.
+    pub gold: [Color; 2],
+    /// Behind the lyrics, from top to horizon.
+    pub sky: [Color; 2],
+    /// The floor in front of the lyrics.
+    pub grid: Color,
 }
 
 pub const THEMES: &[Theme] = &[Theme {
@@ -51,6 +57,9 @@ pub const THEMES: &[Theme] = &[Theme {
     key_shadow: rgb(0x94805f),
     ink: rgb(0x2b1a4d),
     gradient: [rgb(0xffd166), rgb(0xff8a4c), rgb(0xff4fa3), rgb(0x8a5cff)],
+    gold: [rgb(0xffe9a3), rgb(0xf0a830)],
+    sky: [rgb(0x160c2e), rgb(0x3d1a5c)],
+    grid: rgb(0xd24bd6),
 }];
 
 const fn rgb(hex: u32) -> Color {
@@ -62,12 +71,16 @@ impl Theme {
     pub fn blend(&self, position: f64) -> Color {
         let place = position.clamp(0.0, 1.0) * (self.gradient.len() - 1) as f64;
         let at = (place as usize).min(self.gradient.len() - 2);
-        let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (self.gradient[at], self.gradient[at + 1]) else {
-            return self.gradient[at];
-        };
-        let mix = |from: u8, to: u8| (f64::from(from) + (f64::from(to) - f64::from(from)) * (place - at as f64)) as u8;
-        Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
+        mix(self.gradient[at], self.gradient[at + 1], place - at as f64)
     }
+}
+
+/// The colour between two others: 0 is the first, 1 is the second.
+pub fn mix(from: Color, to: Color, share: f64) -> Color {
+    let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (from, to) else { return from };
+    let share = share.clamp(0.0, 1.0);
+    let mix = |from: u8, to: u8| (f64::from(from) + (f64::from(to) - f64::from(from)) * share).round() as u8;
+    Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
 }
 
 /// Whether the terminal announces 24-bit colour.

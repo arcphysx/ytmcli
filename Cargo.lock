@@ -2956,9 +2956,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "flate2",
  "ratatui",
+ "rustls",
+ "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "unicode-width",
+ "ureq",
  "ytmcli-protocol",
 ]
 
@@ -2978,6 +2984,7 @@ name = "ytmcli-page"
 version = "0.1.0"
 dependencies = [
  "js-sys",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

@@ -7,6 +7,7 @@ use crate::{
 };
 use js_sys::JSON;
 use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
 use web_sys::{CustomEvent, CustomEventInit, Element, HtmlMediaElement};
 use ytmcli_protocol::{Command, Player, Playlist, Queue, Repeat, Reply, Track};
 
@@ -32,6 +33,11 @@ pub fn is_signed_in() -> bool {
     value.is_some_and(|value| value.is_truthy())
 }
 
+pub fn is_premium() -> bool {
+    let config = get(&dom::window(), "ytcfg");
+    config.and_then(|config| call(&config, "get", &["IS_SUBSCRIBER".into()])).is_some_and(|value| value.is_truthy())
+}
+
 pub async fn run(command: Command) -> Result<Reply, String> {
     match command {
         Command::Play => return resume().await,
@@ -55,6 +61,8 @@ pub async fn run(command: Command) -> Result<Reply, String> {
             play(&format!(r#"{{"watchEndpoint":{{"videoId":{}{playlist}}}}}"#, quote(&id))).await?;
         }
         Command::PlayQueueItem(at) => play_queue_item(at)?,
+        Command::Lyrics(id) => return lyrics(&id).await,
+        Command::Meter(on) => crate::bridge::set_meter(on),
         Command::Status | Command::Queue | Command::SignIn | Command::SignOut | Command::ShowWindow | Command::Quit => {
             return Err("the engine handles this command itself".into());
         }
@@ -68,7 +76,7 @@ fn movie_player() -> Option<Element> {
     find("#movie_player")
 }
 
-fn media() -> Option<HtmlMediaElement> {
+pub fn media() -> Option<HtmlMediaElement> {
     find("#movie_player video, video")?.dyn_into().ok()
 }
 
@@ -87,8 +95,7 @@ pub fn player() -> Player {
     Player {
         track: details.filter(|_| !id.is_empty()).map(|details| now_playing(id, &details, ad)),
         playing: !media.paused() && !media.ended(),
-        // Whole seconds are enough, and keep unchanged states equal.
-        position: finite(position).floor(),
+        position: (finite(position) * 10.0).round() / 10.0,
         duration: finite(duration).round(),
         volume: number("getVolume").map(|volume| volume.clamp(0.0, 100.0) as u8).unwrap_or_default(),
         ad,
@@ -361,4 +368,26 @@ async fn open_playlist(id: &str) -> Result<Reply, String> {
     let headers = find_all("ytmusic-responsive-header-renderer h1");
     let title = headers.iter().find(|header| is_visible(header)).map(text).unwrap_or_default();
     Ok(Reply::Tracks { title, tracks })
+}
+
+// ---- Lyrics ----
+
+/// Loads data the way the page does when someone opens one of its tabs.
+async fn fetch(path: &str, name: &str, value: &str) -> Result<String, String> {
+    let failed = || "YouTube Music did not answer".to_owned();
+    let app = find("ytmusic-app").ok_or_else(failed)?;
+    let network = get(&app, "networkManager").ok_or_else(failed)?;
+    let body = js_sys::Object::new();
+    js_sys::Reflect::set(&body, &name.into(), &value.into()).map_err(|_| failed())?;
+    let promise = call(&network, "fetch", &[path.into(), body.into()]).ok_or_else(failed)?;
+    let answer = JsFuture::from(js_sys::Promise::resolve(&promise)).await.map_err(|_| failed())?;
+    JSON::stringify(&answer).ok().and_then(|text| text.as_string()).ok_or_else(failed)
+}
+
+async fn lyrics(id: &str) -> Result<Reply, String> {
+    const NONE: &str = "YouTube Music has no lyrics for this song";
+    let song = fetch("/next", "videoId", id).await?;
+    let page = parse::lyrics_page(&song).ok_or(NONE)?;
+    let answer = fetch("/browse", "browseId", &page).await?;
+    parse::lyrics(&answer).map(Reply::Lyrics).ok_or_else(|| NONE.into())
 }

@@ -1,0 +1,69 @@
+//! What the user chose, kept between sessions.
+
+use serde::{Deserialize, Serialize};
+use std::{fs, io};
+use ytmcli_protocol::paths;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Looks up when each line is sung at LRCLIB, which tells LRCLIB the song.
+    pub exact_lyrics: bool,
+    pub updates: Updates,
+    /// Protects the saved sign-in with a key in the macOS keychain. macOS then
+    /// asks for the user's password whenever a new version wants that key.
+    pub keychain: bool,
+    /// Seconds since 1970 until which the update question stays away.
+    pub ask_again_at: u64,
+}
+
+/// Where the sign-in can be kept on macOS: without the keychain and with it.
+pub const PLACES: [(&str, [&str; 2]); 2] = [
+    (
+        "Private folder",
+        ["Never asks for a password. Other accounts on this Mac", "can't read it, but programs that you run could."],
+    ),
+    (
+        "macOS keychain",
+        ["Safer against other programs and copied backups, but", "macOS asks for your password after every update."],
+    ),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Updates {
+    /// Says so when there is a new version.
+    #[default]
+    Ask,
+    /// Installs new versions in the background.
+    Automatic,
+    /// Never looks for one.
+    Off,
+}
+
+impl Updates {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Ask => Self::Automatic,
+            Self::Automatic => Self::Off,
+            Self::Off => Self::Ask,
+        }
+    }
+}
+
+impl Settings {
+    /// Settings that are missing or damaged become the defaults.
+    pub fn load() -> Self {
+        let text = paths::settings().and_then(fs::read_to_string).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        paths::create_home()?;
+        let path = paths::settings()?;
+        // Written aside first, so that a crash can't leave half a file.
+        let draft = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&draft, serde_json::to_string_pretty(self)?)?;
+        fs::rename(draft, path)
+    }
+}

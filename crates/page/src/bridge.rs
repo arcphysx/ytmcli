@@ -1,16 +1,18 @@
 //! Connects this module to the engine.
 
-use crate::{dom, music};
+use crate::{dom, meter::Meter, music};
 use js_sys::Function;
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use ytmcli_protocol::{PageMessage, Player, Queue, Request, Response, decode, encode};
 
 const REFRESH_MILLISECONDS: i32 = 500;
+const METER_MILLISECONDS: i32 = 66;
 
 thread_local! {
     static SEND: RefCell<Option<Function>> = const { RefCell::new(None) };
     static LAST: RefCell<(Player, Queue)> = RefCell::default();
+    static METER: RefCell<Option<Meter>> = const { RefCell::new(None) };
 }
 
 /// Called once by the loader. `send` takes one text message for the engine.
@@ -21,10 +23,9 @@ pub fn start(send: Function) {
         while !music::is_loaded() {
             dom::sleep(100).await;
         }
-        post(&PageMessage::Ready { signed_in: music::is_signed_in() });
-        let refresh = Closure::<dyn Fn()>::new(refresh).into_js_value();
-        let _ = dom::window()
-            .set_interval_with_callback_and_timeout_and_arguments_0(refresh.unchecked_ref(), REFRESH_MILLISECONDS);
+        post(&PageMessage::Ready { signed_in: music::is_signed_in(), premium: music::is_premium() });
+        repeat(refresh, REFRESH_MILLISECONDS);
+        repeat(measure, METER_MILLISECONDS);
     });
 }
 
@@ -38,6 +39,22 @@ pub fn handle(request: String) {
         refresh();
         post(&PageMessage::Response(Response { id, result }));
     });
+}
+
+fn repeat(task: fn(), milliseconds: i32) {
+    let task = Closure::<dyn Fn()>::new(task).into_js_value();
+    let _ = dom::window().set_interval_with_callback_and_timeout_and_arguments_0(task.unchecked_ref(), milliseconds);
+}
+
+pub fn set_meter(on: bool) {
+    METER.set(on.then(Meter::default));
+}
+
+fn measure() {
+    let levels = METER.with_borrow_mut(|meter| meter.as_mut()?.read());
+    if let Some(levels) = levels {
+        post(&PageMessage::Levels(levels));
+    }
 }
 
 /// Reports whatever changed since the last time.
