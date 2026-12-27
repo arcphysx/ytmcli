@@ -2927,7 +2927,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "xtask-bundle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cef",
@@ -2972,7 +2972,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cef",
@@ -3003,7 +3003,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli-page"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "js-sys",
  "serde_json",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
