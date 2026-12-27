@@ -2,6 +2,8 @@
 
 YouTube Music in your terminal, with the looks of an eighties cassette deck.
 
+![A walk through ytmcli: installing it, searching for a song, the cassette going in, the queue, karaoke, playlists and shell commands](docs/demo.gif)
+
 ytmcli works with free YouTube Music. Sign in with Google and it uses your own
 account, including your playlists and your Premium subscription if you have one.
 
