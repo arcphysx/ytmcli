@@ -1,0 +1,20 @@
+# Build output
+/target/
+
+# Login data and secrets: never commit these
+.env
+.env.*
+!.env.example
+*cookie*.txt
+*cookies*.json
+*.cookies
+oauth.json
+client_secret*.json
+/browser-profile/
+*.pem
+*.key
+
+# Logs and local machine files
+*.log
+.DS_Store
+.claude/settings.local.json

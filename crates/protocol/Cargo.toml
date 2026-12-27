@@ -1,0 +1,11 @@
+[package]
+name = "ytmcli-protocol"
+description = "Messages shared by the ytmcli player, its browser engine and the in-page module"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

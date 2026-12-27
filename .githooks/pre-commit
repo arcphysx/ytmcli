@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Blocks commits whose files contain secrets, personal names or device names.
+# The commit author is not checked.
+# Turn the hooks on once per clone: git config core.hooksPath .githooks
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+. .githooks/lib.sh
+
+require_betterleaks
+
+staged_diff() {
+  git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$@"
+}
+
+staged_diff | betterleaks stdin --git-diff --redact --config betterleaks.toml ||
+  fail "betterleaks found a possible secret, or could not finish its scan."
+
+# Added lines, prefixed with their file, and the names of changed files.
+matches=$(
+  {
+    staged_diff --text --unified=0 | awk '
+      /^diff --git / { header = 1 }
+      /^@@ /         { header = 0; next }
+      header && /^\+\+\+ / { file = substr($0, 7); next }
+      !header && /^\+/     { print file ": " substr($0, 2) }
+    '
+    git -c core.quotePath=false diff --cached --name-only --diff-filter=d
+  } | find_private_terms
+)
+[ -z "$matches" ] || {
+  printf '%s\n' "$matches" | cut -c1-200 >&2
+  fail "the lines above contain a personal or device name."
+}

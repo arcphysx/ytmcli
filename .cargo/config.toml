@@ -1,0 +1,6 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+# Without this, Chromium would be downloaded once per build configuration.
+[env]
+CEF_PATH = { value = "target/chromium", relative = true }

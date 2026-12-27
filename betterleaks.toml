@@ -1,0 +1,20 @@
+# Secret scanning rules. The Git hooks in .githooks pass this file explicitly,
+# because betterleaks does not load a repository's config by itself.
+title = "Project secret scanning"
+
+[extend]
+useDefault = true
+
+# This app works with a signed-in YouTube Music session, so its most likely leak
+# is a Google session cookie pasted into a test, a log or an issue template.
+[[rules]]
+id = "google-session-cookie"
+description = "Google or YouTube session cookie, which gives access to the account."
+regex = '''(?:__Secure-[13]P(?:SID(?:TS|CC)?|APISID)|\b(?:SAPISID|APISID|HSID|SSID|SID|LOGIN_INFO))["']?[\s:=,]+(?:["']?value["']?[\s:=]+)?["']?([A-Za-z0-9_\-/.:]{16,})'''
+keywords = ["sid", "login_info"]
+
+[[rules]]
+id = "google-sapisidhash"
+description = "Google SAPISIDHASH authorization header."
+regex = '''SAPISIDHASH\s+(\d{9,11}_[0-9a-f]{40})'''
+keywords = ["sapisidhash"]
