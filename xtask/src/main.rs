@@ -4,11 +4,13 @@
 //! `cargo xtask package` also makes the archives that a release offers for this
 //! kind of computer. `cargo xtask version minor` prepares the next one, and
 //! `cargo xtask publish` signs and publishes it with the key from `cargo xtask key`.
+//! `cargo xtask stats` shows how many people came.
 
 mod chromium;
 mod licenses;
 mod package;
 mod signing;
+mod stats;
 mod version;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -19,6 +21,7 @@ use std::{
 };
 
 const LOADER: &str = include_str!("loader.js");
+const NO_GH: &str = "cannot run gh. It is GitHub's own tool: https://cli.github.com";
 
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("xtask is inside the workspace")?;
@@ -31,8 +34,9 @@ fn main() -> Result<()> {
         ["publish"] => return signing::publish(root),
         ["key"] => return signing::create_key(root),
         ["chromium"] => return chromium::update(root),
+        ["stats"] => return stats::show(),
         _ => bail!(
-            "usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3> | publish | key | chromium"
+            "usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3> | publish | key | chromium | stats"
         ),
     };
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);

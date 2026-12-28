@@ -264,6 +264,11 @@ copies know its public half, `crates/ytmcli/release-key.pub`.
   next draft is built from, so look at the commits before you sign.
 - The first installation is not covered: `install.sh` trusts GitHub.
 
+`cargo xtask stats` shows how many people have opened, cloned and downloaded ytmcli.
+GitHub counts them, ytmcli itself does not. It also needs `gh`, and write access to
+the repository. GitHub deletes the views and clones after two weeks, so the command
+saves them in `~/.config/ytmcli-release/stats.json`.
+
 To move to a newer Chromium, change the version of `cef` in `Cargo.toml`, run
 `cargo update --package cef`, and let `cargo xtask chromium` write down the new
 checksums.
@@ -277,7 +282,7 @@ stop commits that contain secrets, or your computer's or your own name.
 | `crates/engine` | the background player, built on Chromium |
 | `crates/page` | runs inside the YouTube Music page. When Google changes the page, `music.rs` is the file to fix |
 | `crates/protocol` | the messages between the three |
-| `xtask` | builds, packages, signs and publishes everything |
+| `xtask` | builds, packages, signs and publishes everything, and shows the statistics |
 
 Your settings and the browser profile, including the Google session, live in
 `~/Library/Application Support/ytmcli` on macOS and `~/.local/share/ytmcli` on

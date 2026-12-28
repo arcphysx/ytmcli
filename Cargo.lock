@@ -3007,6 +3007,7 @@ dependencies = [
  "bzip2",
  "download-cef",
  "semver",
+ "serde",
  "serde_json",
  "tar",
  "ureq",

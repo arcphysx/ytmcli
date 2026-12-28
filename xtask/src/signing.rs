@@ -96,7 +96,7 @@ pub fn publish(root: &Path) -> Result<()> {
         gh
     };
     let state = release("view").args(["--json", "isDraft", "--jq", ".isDraft"]).output();
-    let state = state.context("cannot run gh. It is GitHub's own tool: https://cli.github.com")?;
+    let state = state.context(crate::NO_GH)?;
     match String::from_utf8_lossy(&state.stdout).trim() {
         "true" => {}
         "false" => bail!("{tag} is published already"),
