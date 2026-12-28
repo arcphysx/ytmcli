@@ -4,7 +4,7 @@ members = ["crates/*", "xtask", "xtask/bundle"]
 default-members = ["crates/protocol", "crates/page", "crates/ytmcli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/arcphysx/ytmcli"

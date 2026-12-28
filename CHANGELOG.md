@@ -7,6 +7,8 @@ from before.
 
 ## Unreleased
 
+## 0.2.1 (2026-12-28)
+
 - Lyrics fit the singing better. A line now lights up as a whole when it begins,
   because nobody knows when its single words are sung. The colour used to crawl
   through it, far behind the singer if a break followed.
