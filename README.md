@@ -1,8 +1,28 @@
-# ytmcli
+<h1 align="center">ytmcli</h1>
 
-YouTube Music in your terminal, with the looks of an eighties cassette deck.
+<p align="center">
+  YouTube Music in your terminal, with the looks of an eighties cassette deck.
+</p>
 
-![A walk through ytmcli: installing it, searching for a song, the cassette going in, the queue, karaoke, playlists and shell commands](docs/demo.gif)
+<p align="center">
+  <a href="https://github.com/arcphysx/ytmcli/releases/latest"><img src="https://img.shields.io/github/v/release/arcphysx/ytmcli?style=flat-square&amp;labelColor=22143f&amp;color=ff5cab&amp;label=version" alt="Newest version"></a>
+  <a href="https://github.com/arcphysx/ytmcli/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/arcphysx/ytmcli/release.yml?event=push&amp;style=flat-square&amp;labelColor=22143f" alt="Build status"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/runs_on-macOS_%7C_Linux-4fdfe8?style=flat-square&amp;labelColor=22143f" alt="Runs on macOS and Linux"></a>
+  <a href="#how-it-works"><img src="https://img.shields.io/badge/made_with-Rust-ff8a4c?style=flat-square&amp;labelColor=22143f&amp;logo=rust&amp;logoColor=fbeed4" alt="Made with Rust"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/arcphysx/ytmcli?style=flat-square&amp;labelColor=22143f&amp;color=ffd166" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#use">Use</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#build">Build</a> ·
+  <a href="CHANGELOG.md">What's new</a>
+</p>
+
+<p align="center">
+  <img src="docs/demo.gif" alt="A walk through ytmcli: installing it, searching for a song, the cassette going in, the queue, karaoke, playlists and shell commands">
+</p>
 
 ytmcli works with free YouTube Music. Sign in with Google and it uses your own
 account, including your playlists and your Premium subscription if you have one.
