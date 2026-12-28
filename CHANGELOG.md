@@ -7,6 +7,8 @@ from before.
 
 ## Unreleased
 
+## 0.2.0 (2026-12-28)
+
 - Lyrics follow the music exactly. The estimated timing and its setting are gone.
   The timing comes from LRCLIB, which is told which songs play while the lyrics tab is
   open. For songs without timing, ytmcli shows the words that YouTube Music has, and
