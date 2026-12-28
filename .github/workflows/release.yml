@@ -54,7 +54,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform }}
-          path: target/ytmcli-${{ matrix.platform }}.tar.gz
+          path: |
+            target/ytmcli-${{ matrix.platform }}.tar.*
+            target/chromium-${{ matrix.platform }}.tar.xz
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -77,10 +79,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum ytmcli-*.tar.gz > SHA256SUMS
+          sha256sum -- *.tar.* > SHA256SUMS
           printf '%s\n' "${GITHUB_REF_NAME#v}" > VERSION
           # This version's part of the changelog.
           awk -v version="${GITHUB_REF_NAME#v}" '/^## / { ours = $2 == version; next } ours' ../CHANGELOG.md > notes
+          # The licenses of the browser want this to be easy to find.
+          {
+            echo 'The downloads contain Chromium, which has its own licenses. They are in the folder'
+            echo '`chromium-licenses`, whose `README.txt` also says where its source code is.'
+          } >> notes
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "ytmcli ${GITHUB_REF_NAME#v}" --notes-file notes \
-            ytmcli-*.tar.gz SHA256SUMS VERSION
+            -- *.tar.* SHA256SUMS VERSION

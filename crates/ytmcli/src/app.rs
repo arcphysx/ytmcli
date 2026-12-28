@@ -4,10 +4,10 @@
 use crate::{
     engine::HAS_KEYCHAIN,
     input::Input,
-    lyrics::{self, Song, Timing},
+    lyrics::{self, Song, Words},
     motion::Motion,
     settings::{Settings, Updates},
-    songbook::{Answer, Songbook},
+    songbook::{Search, Songbook},
 };
 use ratatui::{
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
@@ -88,7 +88,6 @@ pub enum Action {
     OpenWindow,
     Help,
     Settings,
-    ExactLyrics,
     NextUpdates,
     /// Whether the opening plays from now on.
     Opening,
@@ -152,7 +151,7 @@ pub enum Update {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     SaveSettings,
-    FindTiming(Song),
+    FindLyrics(Song),
     CheckForUpdate,
     Install(String),
     /// Replaces the engine by one that knows nothing, not even an account.
@@ -163,9 +162,9 @@ pub enum Job {
 /// What came out of a [`Job`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
-    Timing {
+    Lyrics {
         song: String,
-        result: Result<Option<Timing>, String>,
+        result: Result<Option<Words>, String>,
     },
     Newest(Result<Option<String>, String>),
     Downloaded(u8),
@@ -220,6 +219,7 @@ enum Purpose {
     Playlists,
     OpenPlaylist(String),
     Start,
+    /// The words of the song with this ID.
     Lyrics(String),
     Other,
 }
@@ -442,7 +442,7 @@ impl App {
             || self.notice().is_some()
             || self.asks_for_update
             || matches!(self.update, Update::Installing { .. })
-            || (self.tab == Tab::Lyrics && self.is_waiting_for_words())
+            || (self.tab == Tab::Lyrics && (self.songbook.search == Search::Waiting || self.motion.lyrics_move))
     }
 
     // ---- To the engine ----
@@ -521,10 +521,7 @@ impl App {
                 }
                 match (result, purpose) {
                     (Ok(reply), purpose) => self.answer(purpose, reply),
-                    (Err(reason), Purpose::Lyrics(song)) if song == self.songbook.song => {
-                        self.songbook.lyrics = Answer::Missing(clean_text(&reason));
-                    }
-                    (Err(_), Purpose::Lyrics(_)) => {}
+                    (Err(_), Purpose::Lyrics(song)) => self.show_lyrics(&song, None),
                     (Err(reason), _) => self.warn(clean_text(&reason)),
                 }
             }
@@ -559,9 +556,8 @@ impl App {
             (Purpose::OpenPlaylist(id), Reply::Tracks { title, tracks }) => {
                 self.open = Some(OpenPlaylist { id, title, tracks: List::new(tracks) });
             }
-            (Purpose::Lyrics(song), Reply::Lyrics(lyrics)) if song == self.songbook.song => {
-                self.songbook.lyrics = Answer::Found(lyrics);
-                self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
+            (Purpose::Lyrics(song), Reply::Lyrics(lyrics)) => {
+                return self.show_lyrics(&song, Some(Words::plain(&lyrics)));
             }
             _ => return,
         }
@@ -586,27 +582,22 @@ impl App {
         if self.tab != Tab::Lyrics || self.player.ad {
             return;
         }
-        if self.songbook.lyrics == Answer::NotAsked {
-            self.songbook.lyrics = Answer::Waiting;
-            self.send(Command::Lyrics(track.id.clone()), Purpose::Lyrics(track.id.clone()));
-        }
         let length = match self.player.duration {
             0.0 => lyrics::parse_length(&track.length).unwrap_or_default(),
             length => length,
         };
-        if self.settings.exact_lyrics && self.songbook.timing == Answer::NotAsked && length > 0.0 {
-            self.songbook.timing = Answer::Waiting;
+        if self.songbook.search == Search::NotAsked && length > 0.0 {
+            self.songbook.search = Search::Waiting;
             let Track { id, title, artist, .. } = track;
-            self.jobs.push(Job::FindTiming(Song { id, title, artist, length }));
-        }
-        if !self.songbook.fits(self.player.duration) {
-            self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
+            self.jobs.push(Job::FindLyrics(Song { id, title, artist, length }));
         }
     }
 
-    pub fn is_waiting_for_words(&self) -> bool {
-        self.songbook.words.is_none()
-            && (self.songbook.lyrics == Answer::Waiting || self.songbook.timing == Answer::Waiting)
+    fn show_lyrics(&mut self, song: &str, words: Option<Words>) {
+        if song == self.songbook.song {
+            (self.songbook.search, self.songbook.words) = (Search::Done, words);
+            self.motion.turn_page();
+        }
     }
 
     fn is_pending(&self, purpose: &Purpose) -> bool {
@@ -642,17 +633,11 @@ impl App {
 
     pub fn news(&mut self, news: News) {
         match news {
-            News::Timing { song, result } => {
-                if song != self.songbook.song {
-                    return;
-                }
-                self.songbook.timing = match result {
-                    Ok(Some(timing)) => Answer::Found(timing),
-                    Ok(None) => Answer::Missing("LRCLIB has no timing for this recording".into()),
-                    Err(reason) => Answer::Missing(clean_text(&reason)),
-                };
-                self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
-                self.motion.turn_page();
+            News::Lyrics { song, .. } if song != self.songbook.song => {}
+            News::Lyrics { song, result: Ok(Some(words)) } => self.show_lyrics(&song, Some(words)),
+            News::Lyrics { song, result } => {
+                self.songbook.problem = result.err().map(|reason| clean_text(&reason));
+                self.send(Command::Lyrics(song.clone()), Purpose::Lyrics(song));
             }
             News::Newest(result) => self.newest(result),
             News::Downloaded(share) => {
@@ -791,7 +776,6 @@ impl App {
             KeyCode::Char('i') => Action::SignIn,
             KeyCode::Char('o') => Action::AskSignOut,
             KeyCode::Char('w') => Action::OpenWindow,
-            KeyCode::Char('t') => Action::ExactLyrics,
             KeyCode::Char('u') => Action::Update,
             KeyCode::Char(',') => Action::Settings,
             KeyCode::Char('?') => Action::Help,
@@ -809,10 +793,8 @@ impl App {
             (Overlay::Keychain { .. }, _) => {
                 &[Action::KeepSignIn { in_keychain: false }, Action::KeepSignIn { in_keychain: true }, Action::Close]
             }
-            (Overlay::Settings, _) if self.has_keychain => {
-                &[Action::ExactLyrics, Action::NextUpdates, Action::Opening, Action::AskKeychain]
-            }
-            (Overlay::Settings, _) => &[Action::ExactLyrics, Action::NextUpdates, Action::Opening],
+            (Overlay::Settings, _) if self.has_keychain => &[Action::NextUpdates, Action::Opening, Action::AskKeychain],
+            (Overlay::Settings, _) => &[Action::NextUpdates, Action::Opening],
             (Overlay::Update, Update::Installing { .. }) => &[Action::Close],
             (Overlay::Update, _) => &[Action::Install, Action::Later, Action::AlwaysInstall],
         }
@@ -841,7 +823,6 @@ impl App {
                 }
             }
             (Overlay::SignOut, KeyCode::Char('y')) => self.act(Action::SignOut),
-            (Overlay::Settings, KeyCode::Char('t')) => self.act(Action::ExactLyrics),
             (Overlay::Settings, KeyCode::Char('u')) => self.act(Action::NextUpdates),
             (Overlay::Settings, KeyCode::Char('o')) => self.act(Action::Opening),
             (Overlay::Settings, KeyCode::Char('k')) if self.has_keychain => self.act(Action::AskKeychain),
@@ -981,6 +962,8 @@ impl App {
                 self.editing =
                     tab == Tab::Search && self.results.items.is_empty() && !self.is_pending(&Purpose::Search);
                 self.load_playlists();
+                // Coming back is a way to try again.
+                self.songbook.retry();
                 self.load_lyrics();
             }
             Action::EditSearch => {
@@ -1040,20 +1023,6 @@ impl App {
             Action::OpenWindow => simple(self, Command::ShowWindow),
             Action::Help => self.open_overlay(Overlay::Help),
             Action::Settings => self.open_overlay(Overlay::Settings),
-            Action::ExactLyrics => {
-                self.settings.exact_lyrics = !self.settings.exact_lyrics;
-                self.jobs.push(Job::SaveSettings);
-                // Turning it on again is also a way to try again.
-                if let Answer::Missing(_) = self.songbook.timing {
-                    self.songbook.timing = Answer::NotAsked;
-                }
-                self.load_lyrics();
-                self.songbook.compose(self.settings.exact_lyrics, self.player.duration);
-                self.tell(match self.settings.exact_lyrics {
-                    true => "Exact timing is on. LRCLIB is told which songs you open the lyrics for.",
-                    false => "Exact timing is off. The lyrics only follow roughly.",
-                });
-            }
             Action::NextUpdates => {
                 self.settings.updates = self.settings.updates.next();
                 self.jobs.push(Job::SaveSettings);
@@ -1159,10 +1128,11 @@ impl App {
         }
     }
 
-    /// Jumps to the line that the user is reading. Estimates are too rough for that.
+    /// Jumps to the line that the user is reading.
     fn sing_from_here(&mut self) {
-        let Songbook { words: Some(words), reading: Some(line), .. } = &self.songbook else { return };
-        if words.is_exact {
+        if let Songbook { words: Some(words), reading: Some(line), .. } = &self.songbook
+            && words.is_timed
+        {
             self.act(Action::SeekTo(words.lines[*line].start));
         }
     }
@@ -1234,6 +1204,7 @@ impl Movable for Songbook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lyrics::Line;
     use crate::{theme::THEMES, ui};
     use ratatui::{Terminal, backend::TestBackend};
     use ytmcli_protocol::Lyrics;
@@ -1256,8 +1227,15 @@ mod tests {
         Player { track: Some(track("id0", "Song 0")), playing: true, duration: 180.0, volume: 50, ..Player::default() }
     }
 
-    fn words(lines: &[&str]) -> Lyrics {
-        Lyrics { lines: lines.iter().map(|line| line.to_string()).collect(), source: "Source: Someone".into() }
+    /// Lyrics with a new line every ten seconds.
+    fn words(lines: &[&str]) -> Words {
+        let starts = (1..).map(|at| f64::from(at) * 10.0);
+        let lines = starts.zip(lines).map(|(start, text)| Line { start, end: start + 5.0, text: text.to_string() });
+        Words { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into() }
+    }
+
+    fn song(id: &str, title: &str) -> Song {
+        Song { id: id.into(), title: title.into(), artist: "Artist".into(), length: 180.0 }
     }
 
     /// An app together with the engine and terminal it believes to have.
@@ -1504,9 +1482,10 @@ mod tests {
                 stage.screen();
                 stage.app.results.items = vec![track("a", &long); 80];
                 stage.app.searched = Some(long);
-                stage.app.songbook.lyrics = Answer::Found(words(&["a", "", &"très long ".repeat(40)]));
+                let lyrics = words(&["a", "", &"très long ".repeat(40)]);
                 stage.app.update = Update::Available("9.9.9".into());
-                for tab in Tab::ALL {
+                for (tab, is_timed) in Tab::ALL.into_iter().map(|tab| (tab, true)).chain([(Tab::Lyrics, false)]) {
+                    stage.app.show_lyrics("a", Some(Words { is_timed, ..lyrics.clone() }));
                     stage.app.act(Action::Show(tab));
                     for overlay in [
                         None,
@@ -1602,52 +1581,111 @@ mod tests {
     fn lyrics_load_when_someone_looks_and_follow_the_song() {
         let mut stage = Stage::with_results(1);
         stage.app.engine_message(EngineMessage::Player(playing()));
-        assert_eq!(stage.sent(), []);
-        assert_eq!(stage.typed("4"), [Command::Lyrics("id0".into())]);
-        assert!(stage.screen().contains("Looking for the lyrics"));
-        stage.answer(2, Ok(Reply::Lyrics(words(&["First line", "Second line", "Third line"]))));
-        assert_eq!(stage.app.jobs, [], "nobody else hears about the song");
-        stage.app.engine_message(EngineMessage::Player(Player { position: 90.0, ..playing() }));
-        stage.wait(Duration::from_millis(50));
-        assert_eq!(stage.app.songbook.current, Some(1));
-        let screen = stage.screen();
-        assert!(screen.contains("Second line") && screen.contains("Source: Someone") && screen.contains("ESTIMATED"));
-        // The music moves on between two reports of the engine.
-        stage.wait(Duration::from_millis(900));
-        assert!((stage.app.position() - 90.95).abs() < 0.01);
-        // Another song has other lyrics.
-        let next = Player { track: Some(track("id1", "Song 1")), ..playing() };
-        stage.app.engine_message(EngineMessage::Player(next));
-        assert_eq!(stage.sent(), [Command::Lyrics("id1".into())]);
-        stage.answer(3, Err("YouTube Music has no lyrics for this song".into()));
-        assert!(stage.screen().contains("has no lyrics for this song."));
-    }
-
-    #[test]
-    fn exact_timing_has_to_be_turned_on() {
-        let mut stage = Stage::with_results(1);
-        stage.app.engine_message(EngineMessage::Player(playing()));
+        stage.screen();
+        assert_eq!(stage.app.jobs, [], "nobody hears about the song yet");
         stage.typed("4");
-        stage.answer(2, Ok(Reply::Lyrics(words(&["First line", "Second line"]))));
-        stage.typed("t");
-        let song = Song { id: "id0".into(), title: "Song 0".into(), artist: "Artist".into(), length: 180.0 };
-        assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::FindTiming(song)]);
-        let timing = vec![(10.0, "First line".into()), (12.0, "Second line".into())];
-        stage.app.news(News::Timing { song: "id0".into(), result: Ok(Some(timing)) });
-        stage.app.engine_message(EngineMessage::Player(Player { position: 13.0, ..playing() }));
+        assert_eq!(std::mem::take(&mut stage.app.jobs), [Job::FindLyrics(song("id0", "Song 0"))]);
+        assert!(stage.screen().contains("Looking for the lyrics"));
+        let lyrics = words(&["First line", "Second line", "Third line"]);
+        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(Some(lyrics)) });
+        stage.app.engine_message(EngineMessage::Player(Player { position: 21.0, ..playing() }));
         stage.wait(Duration::from_secs(1));
         assert_eq!(stage.app.songbook.current, Some(1));
-        assert!(stage.screen().contains("EXACT"));
+        let screen = stage.screen();
+        assert!(screen.contains("Second line") && screen.contains("Source: LRCLIB"));
+        // The music moves on between two reports of the engine.
+        assert!((stage.app.position() - 22.0).abs() < 0.01);
         // A click on a line sings from there, and so does enter while reading.
         assert_eq!(stage.click("First line"), [Command::SeekTo(10.0)]);
         stage.press(KeyCode::Down);
-        assert_eq!(stage.press(KeyCode::Enter), [Command::SeekTo(12.0)]);
+        assert_eq!(stage.press(KeyCode::Enter), [Command::SeekTo(30.0)]);
         assert_eq!(stage.app.songbook.reading, None);
         // Late news about another song changes nothing.
-        stage.app.news(News::Timing { song: "old".into(), result: Ok(None) });
-        assert!(stage.app.songbook.words.as_ref().unwrap().is_exact);
-        stage.typed("t");
-        assert!(!stage.app.songbook.words.as_ref().unwrap().is_exact);
+        stage.app.news(News::Lyrics { song: "old".into(), result: Ok(None) });
+        assert!(stage.app.songbook.words.is_some());
+    }
+
+    #[test]
+    fn lyrics_without_timing_say_so_and_stand_still() {
+        let mut stage = Stage::with_results(1);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        stage.typed("4");
+        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(None) });
+        assert_eq!(stage.sent(), [Command::Lyrics("id0".into())]);
+        assert!(stage.screen().contains("Looking for the lyrics"));
+        let lines = (0..60).map(|at| format!("Line {at}.")).collect();
+        stage.answer(2, Ok(Reply::Lyrics(Lyrics { lines, source: "Source: Someone".into() })));
+        stage.app.engine_message(EngineMessage::Player(Player { position: 90.0, ..playing() }));
+        stage.wait(Duration::from_secs(1));
+        let screen = stage.screen();
+        for text in ["Timing is not available for this song", "Line 0.", "Line 1.", "Source: Someone"] {
+            assert!(screen.contains(text), "{text}\n{screen}");
+        }
+        // There is no place in the song to jump to.
+        assert_eq!((stage.click("Line 1."), stage.press(KeyCode::Enter)), (vec![], vec![]));
+        stage.press(KeyCode::Down);
+        assert_eq!(stage.press(KeyCode::Enter), []);
+        stage.wait(Duration::from_secs(1));
+        let screen = stage.screen();
+        assert!(!screen.contains("Line 0.") && screen.contains("Line 1.") && !screen.contains("sing from here"));
+        assert!(screen.contains("Timing is not available for this song"));
+        // Scrolling comes to its end even while nothing plays.
+        stage.app.engine_message(EngineMessage::Player(Player { playing: false, ..playing() }));
+        let calm_down = |stage: &mut Stage| {
+            for _ in 0..5 {
+                stage.wait(Duration::from_secs(1));
+                stage.screen();
+            }
+            assert!(!stage.app.is_animated());
+        };
+        calm_down(&mut stage);
+        stage.press(KeyCode::Down);
+        stage.wait(Duration::from_millis(20));
+        stage.screen();
+        assert!(stage.app.is_animated());
+        calm_down(&mut stage);
+        // The last page stays full, and the way back starts at once.
+        for _ in 0..80 {
+            stage.press(KeyCode::Down);
+        }
+        stage.screen();
+        calm_down(&mut stage);
+        let last = stage.app.songbook.reading.unwrap();
+        assert!(last < 59 && stage.screen().contains("Line 59.") && stage.screen().contains(&format!("Line {last}.")));
+        stage.press(KeyCode::Up);
+        stage.wait(Duration::from_secs(1));
+        assert!(!stage.screen().contains("Line 59."));
+    }
+
+    #[test]
+    fn songs_without_lyrics() {
+        let mut stage = Stage::with_results(1);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        stage.typed("4");
+        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(None) });
+        stage.sent();
+        stage.answer(2, Err("YouTube Music has no lyrics for this song".into()));
+        assert!(stage.screen().contains("There are no lyrics for this song"));
+        stage.app.jobs.clear();
+        stage.typed("4");
+        assert_eq!(stage.app.jobs, [], "the answer would be the same");
+        // Another song is another chance.
+        stage.app.engine_message(EngineMessage::Player(Player { track: Some(track("id1", "Song 1")), ..playing() }));
+        stage.wait(Duration::from_millis(50));
+        let search = [Job::FindLyrics(song("id1", "Song 1"))];
+        assert_eq!(std::mem::take(&mut stage.app.jobs), search);
+        // Without LRCLIB, there may still be something to read, and a way to try again.
+        stage.app.news(News::Lyrics { song: "id1".into(), result: Err("LRCLIB can't be reached".into()) });
+        assert_eq!(stage.sent(), [Command::Lyrics("id1".into())]);
+        stage.answer(3, Ok(Reply::Lyrics(Lyrics { lines: vec!["Hello".into()], source: String::new() })));
+        let screen = stage.screen();
+        assert!(screen.contains("LRCLIB can't be reached") && screen.contains("Hello"));
+        stage.typed("4");
+        assert_eq!(std::mem::take(&mut stage.app.jobs), search);
+        stage.app.news(News::Lyrics { song: "id1".into(), result: Err("LRCLIB can't be reached".into()) });
+        stage.sent();
+        stage.answer(4, Err("offline".into()));
+        assert!(stage.screen().contains("LRCLIB can't be reached."));
     }
 
     /// An app that was installed and has just heard about a new version.
@@ -1818,11 +1856,10 @@ mod tests {
         let mut stage = Stage::with_results(1);
         stage.app.can_update = true;
         stage.typed(",");
-        stage.press(KeyCode::Down);
         stage.press(KeyCode::Enter);
         assert_eq!(stage.app.settings.updates, Updates::Automatic);
-        stage.click("Exact lyrics timing");
-        assert!(stage.app.settings.exact_lyrics);
+        stage.click("Opening animation");
+        assert!(stage.app.settings.skip_opening);
         assert_eq!(stage.app.jobs, [Job::SaveSettings, Job::SaveSettings]);
         stage.press(KeyCode::Esc);
         assert!(stage.app.overlay.is_none());

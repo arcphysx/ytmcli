@@ -74,6 +74,31 @@ hash_of() {
   if has sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
 }
 
+# Prints the hash that the release names for a file, or nothing.
+listed() { awk -v name="$1" '$2 == name || $2 == "*" name { print $1 }' "$work/sums"; }
+
+# Downloads a file of the release, checks it and unpacks it.
+fetch() {
+  expected=$(listed "$1")
+  [ -n "$expected" ] || fail "version $version is not available for $platform."
+  download "download/v$version/$1" "$work/$1" progress || fail "the download failed."
+  [ "$(hash_of "$work/$1")" = "$expected" ] || fail "the download is damaged. Please try again."
+  tar -xf "$work/$1" -C "$work" || fail "the download can't be unpacked."
+  rm "$work/$1"
+}
+
+# Uses the Chromium of a version that is already here, if it is the right one.
+# Both then share the files, which chromium.txt lists after its first line.
+share_chromium() {
+  for old in "$folder"/[0-9]*; do
+    cmp -s "$old/chromium.txt" "$work/ytmcli/chromium.txt" 2>/dev/null || continue
+    sed 1d "$old/chromium.txt" | while IFS= read -r part; do
+      cp -Rl "$old/$part" "$work/ytmcli/$part" 2>/dev/null || return 1
+    done && return
+  done
+  return 1
+}
+
 # The browser needs libraries that every desktop has, but a small system may not.
 check_libraries() {
   has ldd || return 0
@@ -154,7 +179,6 @@ path_hint() {
 
 main() {
   platform=$(platform)
-  archive=ytmcli-$platform.tar.gz
   has tar || fail "please install tar first."
   link=$programs/ytm
   [ ! -e "$link" ] || [ -L "$link" ] || fail "$link already exists and is not a link. Please move it away first."
@@ -176,12 +200,16 @@ main() {
   else
     say "Downloading ytmcli $version for $platform..."
     download "download/v$version/SHA256SUMS" "$work/sums" || fail "the list of checksums is missing."
-    expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/sums")
-    [ -n "$expected" ] || fail "version $version is not available for $platform."
-    download "download/v$version/$archive" "$work/$archive" progress || fail "the download failed."
-    [ "$(hash_of "$work/$archive")" = "$expected" ] || fail "the download is damaged. Please try again."
-    say "Unpacking..."
-    tar -xzf "$work/$archive" -C "$work"
+    # Not every Linux can unpack xz. For the others, there is one file with everything.
+    if { [ "${platform%-*}" = macos ] || has xz; } && [ -n "$(listed "ytmcli-$platform.tar.xz")" ]; then
+      fetch "ytmcli-$platform.tar.xz"
+      if ! share_chromium; then
+        say "Downloading Chromium, the browser that ytmcli is built on..."
+        fetch "chromium-$platform.tar.xz"
+      fi
+    else
+      fetch "ytmcli-$platform.tar.gz"
+    fi
     [ "$("$work/ytmcli/ytm" -V)" = "ytmcli $version" ] || fail "it does not run on this computer."
     rm -rf "${folder:?}/$version"
     mv "$work/ytmcli" "$folder/$version"

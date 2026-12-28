@@ -1,8 +1,9 @@
-//! Decides which line of the lyrics is being sung.
+//! Finds the lyrics of a song and decides which line is being sung.
 //!
-//! YouTube Music only gives the words, so their timing is a guess. LRCLIB, a
-//! community database, knows the exact timing of many songs. It is only asked
-//! when the user turns that on, because the question gives away the song.
+//! They come from LRCLIB, a community database that knows when each line is sung.
+//! It is only asked once the user opens the lyrics, because the question gives
+//! away the song. For songs that it doesn't know, there are the words that YouTube
+//! Music has. Those have no timing, and guessing it works badly.
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -28,7 +29,7 @@ pub struct Song {
 }
 
 /// When a line begins, in seconds, and its words.
-pub type Timing = Vec<(f64, String)>;
+type Timing = Vec<(f64, String)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
@@ -41,41 +42,33 @@ pub struct Line {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Words {
     pub lines: Vec<Line>,
+    /// Whether the lines have times. Without them, all of those are zero.
+    pub is_timed: bool,
+    /// Whom to thank for them.
     pub source: String,
-    pub is_exact: bool,
 }
 
 impl Words {
-    /// Spreads the lines over the song: longer lines take longer, and there is
-    /// some music before the first and after the last one.
-    pub fn estimated(lyrics: &Lyrics, length: f64) -> Self {
-        let margin = (length * 0.07).clamp(2.0, 18.0).min(length / 4.0);
-        let texts: Vec<_> = lyrics.lines.iter().take(LINES).map(|text| shortened(text)).collect();
-        let weigh = |text: &String| if text.is_empty() { 1.0 } else { 2.0 + text.chars().count() as f64 / 10.0 };
-        let total: f64 = texts.iter().map(weigh).sum::<f64>().max(1.0);
-        let mut start = margin;
-        let lines = texts.into_iter().map(|text| {
-            let end = start + (length - 2.0 * margin) * weigh(&text) / total;
-            let line = Line { start, end, text };
-            start = end;
-            line
-        });
-        Self { lines: lines.collect(), source: lyrics.source.clone(), is_exact: false }
-    }
-
-    pub fn exact(timing: &Timing, length: f64) -> Self {
-        let ends = timing.iter().skip(1).map(|(start, _)| *start).chain([length.max(0.0)]);
-        let lines = timing.iter().zip(ends).map(|((start, text), end)| {
+    fn timed(timing: Timing, length: f64) -> Self {
+        let ends: Vec<_> = timing.iter().skip(1).map(|(start, _)| *start).chain([length]).collect();
+        let lines = timing.into_iter().zip(ends).map(|((start, text), end)| {
             // Without a longer line, nobody holds a note for more than this.
             let longest = 4.0 + text.chars().count() as f64 / 4.0;
-            Line { start: *start, end: end.clamp(*start, start + longest), text: text.clone() }
+            Line { start, end: end.clamp(start, start + longest), text }
         });
-        Self { lines: lines.collect(), source: "Source: LRCLIB".into(), is_exact: true }
+        Self { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into() }
+    }
+
+    /// Only to read, because nobody knows when the lines are sung.
+    pub fn plain(lyrics: &Lyrics) -> Self {
+        let lines = lyrics.lines.iter().take(LINES).map(|text| Line { start: 0.0, end: 0.0, text: shortened(text) });
+        let source = if lyrics.source.is_empty() { "Source: YouTube Music" } else { &lyrics.source };
+        Self { lines: lines.collect(), is_timed: false, source: source.into() }
     }
 
     /// The last line that has begun.
     pub fn line_at(&self, position: f64) -> Option<usize> {
-        self.lines.iter().rposition(|line| line.start <= position)
+        self.lines.iter().rposition(|line| self.is_timed && line.start <= position)
     }
 }
 
@@ -151,7 +144,7 @@ fn best(candidates: Vec<Candidate>, length: f64) -> Option<Timing> {
 }
 
 /// Asks LRCLIB. `None` means that it does not know the song.
-pub fn find_timing(song: &Song) -> Result<Option<Timing>> {
+pub fn find(song: &Song) -> Result<Option<Words>> {
     let server = crate::web::server("YTMCLI_LRCLIB", LRCLIB);
     let (title, artist) = search_terms(song);
     let mut answer = crate::web::agent(Duration::from_secs(15), &server)
@@ -162,7 +155,7 @@ pub fn find_timing(song: &Song) -> Result<Option<Timing>> {
         .context("LRCLIB can't be reached")?;
     let text = answer.body_mut().with_config().limit(8 << 20).read_to_string()?;
     let candidates: Vec<Candidate> = serde_json::from_str(&text).context("LRCLIB sent something unknown")?;
-    Ok(best(candidates, song.length))
+    Ok(best(candidates, song.length).map(|timing| Words::timed(timing, song.length)))
 }
 
 #[cfg(test)]
@@ -186,10 +179,6 @@ mod tests {
             let timing = parse_lrc(&text);
             assert!((3..=LINES).contains(&timing.len()) && timing.iter().all(|(_, text)| text.len() <= LETTERS));
         }
-        let lyrics = Lyrics { lines: vec![word; 3000], source: String::new() };
-        let words = Words::estimated(&lyrics, 200.0);
-        assert!(words.lines.len() == LINES && words.lines[0].text.len() == LETTERS);
-        assert!(words.lines[LINES - 1].end < 200.0);
     }
 
     #[test]
@@ -214,23 +203,19 @@ mod tests {
     }
 
     #[test]
-    fn estimates_fill_the_song_in_order() {
-        let lyrics = Lyrics {
-            lines: ["short", "", "a much longer line of words"].map(Into::into).into(),
-            source: String::new(),
-        };
-        let words = Words::estimated(&lyrics, 200.0);
-        assert!(words.lines.is_sorted_by(|a, b| a.end <= b.start + 1e-9));
-        assert!(words.lines[2].end - words.lines[2].start > words.lines[0].end - words.lines[0].start);
-        assert_eq!((words.line_at(1.0), words.line_at(199.0)), (None, Some(2)));
-        assert!(words.lines[0].start > 5.0 && words.lines[2].end < 195.0);
+    fn words_without_timing_never_have_a_current_line() {
+        let lyrics = Lyrics { lines: vec!["One".into(), "x".repeat(2 * LETTERS)], source: String::new() };
+        let words = Words::plain(&lyrics);
+        assert_eq!((words.line_at(100.0), words.source.as_str()), (None, "Source: YouTube Music"));
+        assert_eq!(words.lines[1].text.len(), LETTERS);
     }
 
     #[test]
-    fn exact_lines_end_before_a_long_break() {
-        let words = Words::exact(&vec![(10.0, "Hello".into()), (60.0, "Again".into())], 70.0);
+    fn lines_end_before_a_long_break() {
+        let words = Words::timed(vec![(10.0, "Hello".into()), (60.0, "Again".into())], 62.0);
         assert!(words.lines[0].end < 20.0);
-        assert_eq!(words.line_at(59.0), Some(0));
+        assert_eq!(words.lines[1].end, 62.0);
+        assert_eq!((words.line_at(9.0), words.line_at(59.0)), (None, Some(0)));
         assert_eq!(parse_length("3:55"), Some(235.0));
         assert_eq!(parse_length("live"), None);
     }

@@ -7,12 +7,13 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::digest;
+use bzip2::read::BzDecoder;
 use download_cef::{CefFile, CefIndex, DEFAULT_CDN_URL, DEFAULT_TARGET, OsAndArch};
 use std::{
     env,
     fs::{self, File},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// Every kind of computer that can build ytmcli, as Rust and as the archives call it.
@@ -28,6 +29,15 @@ const HEADER: &str = "\
 # `cargo xtask chromium` writes this file after the version in Cargo.toml has changed.
 ";
 
+/// Chromium, unpacked.
+pub struct Chromium {
+    pub folder: PathBuf,
+    /// CEF's own license.
+    pub license: PathBuf,
+    /// The versions of CEF and Chromium, such as `158.0.7+g8900448+chromium-158.0.8127.108`.
+    pub version: String,
+}
+
 fn list(root: &Path) -> PathBuf {
     root.join("xtask/chromium.sums")
 }
@@ -38,16 +48,22 @@ fn store(root: &Path) -> PathBuf {
 }
 
 /// Downloads and unpacks Chromium for this computer, unless that is done already.
-/// Returns its folder.
-pub fn prepare(root: &Path) -> Result<PathBuf> {
+pub fn prepare(root: &Path) -> Result<Chromium> {
     let version = locked_version(&fs::read_to_string(root.join("Cargo.lock"))?)?;
     let (name, hash) = expected(&fs::read_to_string(list(root))?, &version, DEFAULT_TARGET)?;
     let folder = store(root).join(&version);
     let chromium = folder.join(OsAndArch::try_from(DEFAULT_TARGET)?.to_string());
+    let license = folder.join("LICENSE.txt");
     // Says which archive the folder comes from, once it is complete.
     let mark = chromium.with_extension("sha256");
-    if chromium.exists() && fs::read_to_string(&mark).is_ok_and(|known| known == hash) {
-        return Ok(chromium);
+    let is_complete = chromium.exists() && license.exists();
+    let result = Chromium {
+        folder: chromium.clone(),
+        license: license.clone(),
+        version: name.split('_').nth(2).context("chromium.sums has a strange name in it")?.into(),
+    };
+    if is_complete && fs::read_to_string(&mark).is_ok_and(|known| known == hash) {
+        return Ok(result);
     }
 
     fs::create_dir_all(&folder)?;
@@ -65,8 +81,23 @@ pub fn prepare(root: &Path) -> Result<PathBuf> {
     let _ = fs::remove_file(&mark);
     download_cef::extract_target_archive(DEFAULT_TARGET, &archive, &folder, false)?;
     CefFile::try_from(archive.as_path())?.write_archive_json(&chromium)?;
+    fs::write(license, read_license(&archive)?)?;
     fs::write(mark, hash)?;
-    Ok(chromium)
+    Ok(result)
+}
+
+/// CEF's license has to come with every copy of it, but unpacking leaves it out.
+fn read_license(archive: &Path) -> Result<String> {
+    let mut archive = tar::Archive::new(BzDecoder::new(File::open(archive)?));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if entry.path()?.components().skip(1).eq([Component::Normal("LICENSE.txt".as_ref())]) {
+            let mut text = String::new();
+            entry.read_to_string(&mut text)?;
+            return Ok(text);
+        }
+    }
+    bail!("Chromium comes without its license")
 }
 
 /// Writes down the hashes of the version that Cargo.lock asks for.

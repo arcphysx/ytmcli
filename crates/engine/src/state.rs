@@ -17,6 +17,9 @@ const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// What the engine asks of the browser.
 pub trait Browser: Send + Sync {
     fn send_to_page(&self, request: Request);
+    /// Nobody sees the page either way, but Chromium only draws a visible one,
+    /// which takes a few hundred megabytes. A hidden one is like a tab in the back.
+    fn show_page(&self, visible: bool);
     fn sign_in(&self);
     fn show_window(&self);
     fn quit(&self);
@@ -35,13 +38,24 @@ struct State {
     player: Player,
     queue: Queue,
     page_ready: bool,
+    page_visible: bool,
+    /// Chromium only lets a page start its first music while it is visible.
+    has_played: bool,
     clients: HashMap<u64, Client>,
-    /// Requests the page is working on: page request ID to client and its request ID.
-    running: HashMap<u64, (u64, u64)>,
+    /// Requests the page is working on, by the ID that the page knows them by.
+    running: HashMap<u64, Running>,
     /// Requests that arrived before the page was ready.
     waiting: Vec<Request>,
     last_id: u64,
     last_active: Instant,
+}
+
+struct Running {
+    client: u64,
+    /// The client's own ID for it.
+    id: u64,
+    /// Whether the page has to show something, such as search results.
+    opens_page: bool,
 }
 
 struct Client {
@@ -59,6 +73,8 @@ impl<B: Browser> Engine<B> {
             player: Player::default(),
             queue: Queue::default(),
             page_ready: false,
+            page_visible: true,
+            has_played: false,
             clients: HashMap::new(),
             running: HashMap::new(),
             waiting: Vec::new(),
@@ -133,7 +149,9 @@ impl<B: Browser> Engine<B> {
             }
             command => {
                 let page_id = state.next_id();
-                state.running.insert(page_id, (client, id));
+                let opens_page = matches!(command, Command::Search(_) | Command::Playlists | Command::OpenPlaylist(_));
+                state.running.insert(page_id, Running { client, id, opens_page });
+                self.settle_page(&mut state);
                 let request = Request { id: page_id, command };
                 match state.page_session {
                     _ if state.page_ready => {
@@ -154,6 +172,15 @@ impl<B: Browser> Engine<B> {
 
     // ---- The page ----
 
+    /// Shows the page only while that makes a difference. The browser must not
+    /// call back into this object for it.
+    fn settle_page(&self, state: &mut State) {
+        let visible = state.needs_visible_page();
+        if std::mem::replace(&mut state.page_visible, visible) != visible {
+            self.browser.show_page(visible);
+        }
+    }
+
     pub fn page_message(&self, text: &str) {
         let Ok(message) = decode::<PageMessage>(text) else { return };
         let mut state = self.state();
@@ -165,20 +192,24 @@ impl<B: Browser> Engine<B> {
                 if state.has_meter() {
                     waiting.push(Request { id: state.next_id(), command: Command::Meter(true) });
                 }
+                self.settle_page(&mut state);
                 drop(state);
                 waiting.into_iter().for_each(|request| self.browser.send_to_page(request));
             }
             PageMessage::Response(Response { id, result }) => {
-                if let Some((client, id)) = state.running.remove(&id) {
+                if let Some(Running { client, id, .. }) = state.running.remove(&id) {
                     state.reply(client, id, result);
                 }
+                self.settle_page(&mut state);
             }
             PageMessage::Player(player) => {
                 if state.player.playing || player.playing {
                     state.last_active = Instant::now();
                 }
+                state.has_played |= player.playing && player.position > 0.0;
                 state.player = player.clone();
                 state.broadcast(&EngineMessage::Player(player));
+                self.settle_page(&mut state);
             }
             PageMessage::Queue(queue) => {
                 state.queue = queue.clone();
@@ -198,7 +229,8 @@ impl<B: Browser> Engine<B> {
         if state.page_ready {
             state.fail_all("YouTube Music reloaded. Try again.");
         }
-        state.page_ready = false;
+        (state.page_ready, state.has_played) = (false, false);
+        self.settle_page(&mut state);
         state.player = Player::default();
         state.queue = Queue::default();
         let (player, queue) = (state.player.clone(), state.queue.clone());
@@ -269,6 +301,11 @@ impl State {
         self.clients.retain(|_, client| client.sender.send(message.clone()).is_ok());
     }
 
+    fn needs_visible_page(&self) -> bool {
+        let is_starting = !self.has_played && (self.player.track.is_some() || !self.running.is_empty());
+        !self.page_ready || is_starting || self.running.values().any(|request| request.opens_page)
+    }
+
     fn has_meter(&self) -> bool {
         self.clients.values().any(|client| client.meter)
     }
@@ -291,7 +328,7 @@ impl State {
 
     fn fail_all(&mut self, reason: &str) {
         self.waiting.clear();
-        for (client, id) in std::mem::take(&mut self.running).into_values() {
+        for Running { client, id, .. } in std::mem::take(&mut self.running).into_values() {
             self.reply(client, id, Err(reason.into()));
         }
     }
@@ -301,23 +338,32 @@ impl State {
 mod tests {
     use super::*;
     use std::sync::mpsc::{Receiver, channel};
-    use ytmcli_protocol::encode;
+    use ytmcli_protocol::{Track, encode};
 
     #[derive(Default)]
-    struct FakeBrowser(Mutex<Vec<String>>);
+    struct FakeBrowser {
+        log: Mutex<Vec<String>>,
+        shown: Mutex<Vec<bool>>,
+    }
 
     impl FakeBrowser {
         fn log(&self, text: String) {
-            self.0.lock().unwrap().push(text);
+            self.log.lock().unwrap().push(text);
         }
         fn take(&self) -> Vec<String> {
-            std::mem::take(&mut self.0.lock().unwrap())
+            std::mem::take(&mut self.log.lock().unwrap())
+        }
+        fn shown(&self) -> Vec<bool> {
+            std::mem::take(&mut self.shown.lock().unwrap())
         }
     }
 
     impl Browser for FakeBrowser {
         fn send_to_page(&self, request: Request) {
             self.log(format!("page {} {:?}", request.id, request.command));
+        }
+        fn show_page(&self, visible: bool) {
+            self.shown.lock().unwrap().push(visible);
         }
         fn sign_in(&self) {
             self.log("sign in".into());
@@ -344,6 +390,50 @@ mod tests {
 
     fn responses(receive: &Receiver<EngineMessage>) -> Vec<Response> {
         receive.try_iter().filter_map(|m| if let EngineMessage::Response(r) = m { Some(r) } else { None }).collect()
+    }
+
+    #[test]
+    fn the_page_is_only_visible_while_that_matters() {
+        let (engine, client, _receive) = engine();
+        let shown = || engine.browser.shown();
+        let ask = |command| engine.request(client, Request { id: 1, command });
+        let answer =
+            |id| engine.page_message(&encode(&PageMessage::Response(Response { id, result: Ok(Reply::Done) })));
+        let player = |playing, position| {
+            let player = Player { track: Some(Track::default()), playing, position, ..Player::default() };
+            engine.page_message(&encode(&PageMessage::Player(player)));
+        };
+        ready(&engine);
+        assert_eq!(shown(), [false]);
+        ask(Command::Search("x".into()));
+        assert_eq!(shown(), [true]);
+        answer(2);
+        assert_eq!(shown(), [false]);
+        // It stays visible until the first song really plays.
+        ask(Command::Next);
+        player(false, 0.0);
+        answer(3);
+        player(true, 0.0);
+        assert_eq!(shown(), [true]);
+        player(true, 0.4);
+        assert_eq!(shown(), [false]);
+        // After that, only reading the page needs it.
+        ask(Command::Next);
+        player(false, 0.0);
+        assert!(shown().is_empty());
+        ask(Command::Playlists);
+        ask(Command::OpenPlaylist("x".into()));
+        answer(5);
+        assert_eq!(shown(), [true]);
+        answer(6);
+        assert_eq!(shown(), [false]);
+        // A new page starts from the beginning.
+        engine.page_lost();
+        assert_eq!(shown(), [true]);
+        ready(&engine);
+        assert_eq!(shown(), [false]);
+        ask(Command::Play);
+        assert_eq!(shown(), [true]);
     }
 
     #[test]

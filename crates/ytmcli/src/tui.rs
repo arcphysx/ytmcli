@@ -220,9 +220,9 @@ impl Workshop {
                     app.news(News::NotSaved(error.to_string()));
                 }
             }
-            Job::FindTiming(song) => drop(thread::spawn(move || {
-                let result = lyrics::find_timing(&song).map_err(|error| format!("{error:#}"));
-                report(News::Timing { song: song.id, result });
+            Job::FindLyrics(song) => drop(thread::spawn(move || {
+                let result = lyrics::find(&song).map_err(|error| format!("{error:#}"));
+                report(News::Lyrics { song: song.id, result });
             })),
             Job::CheckForUpdate => drop(thread::spawn(move || {
                 let newest = update::newest().map(|version| version.map(|version| version.to_string()));

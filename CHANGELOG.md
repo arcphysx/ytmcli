@@ -7,6 +7,18 @@ from before.
 
 ## Unreleased
 
+- Lyrics follow the music exactly. The estimated timing and its setting are gone.
+  The timing comes from LRCLIB, which is told which songs play while the lyrics tab is
+  open. For songs without timing, ytmcli shows the words that YouTube Music has, and
+  says that they don't follow the music.
+- Updates are a few megabytes, because Chromium is only downloaded again when it has
+  changed. The first installation is a third smaller too.
+- The background player needs less memory while music plays: about 40% less on a Mac
+  and about 20% less on Linux.
+- The downloads come with the licenses of the Chromium Embedded Framework and of the
+  Rust libraries in ytmcli, which were missing, and say where the source code of the
+  browser is.
+
 ## 0.1.1 (2026-12-27)
 
 - No more downloads for Macs with an Intel processor. You can still build ytmcli

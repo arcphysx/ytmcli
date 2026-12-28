@@ -7,8 +7,6 @@ use ytmcli_protocol::paths;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Looks up when each line is sung at LRCLIB, which tells LRCLIB the song.
-    pub exact_lyrics: bool,
     pub updates: Updates,
     /// Protects the saved sign-in with a key in the macOS keychain, so that a copy
     /// of the files is worth nothing. macOS then asks for the user's password

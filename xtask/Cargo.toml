@@ -10,9 +10,12 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 aws-lc-rs.workspace = true
+bzip2 = "0.6"
 # Must match the version that cef-dll-sys uses.
 download-cef = "3.0.1"
 semver = "1"
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
 ureq = "3"
 # Must match the wasm-bindgen version in crates/page.
 wasm-bindgen-cli-support = "=0.2.131"

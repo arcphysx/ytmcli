@@ -597,11 +597,8 @@ impl Canvas<'_> {
                 ("p", "play all", Action::PlayAll),
                 ("esc", "back", Action::Back),
             ],
-            Tab::Lyrics if self.app.songbook.reading.is_none() => &[("t", "exact timing", Action::ExactLyrics)],
-            Tab::Lyrics if self.app.settings.exact_lyrics => {
-                &[("enter", "sing from here", Action::Activate), ("f", "follow", Action::Back)]
-            }
-            Tab::Lyrics => &[("f", "follow", Action::Back), ("t", "exact timing", Action::ExactLyrics)],
+            Tab::Lyrics if !self.app.songbook.is_reading_ahead() => &[],
+            Tab::Lyrics => &[("enter", "sing from here", Action::Activate), ("f", "follow", Action::Back)],
             Tab::Search | Tab::Queue => &[("enter", "play", Action::Activate), ("/", "search", Action::EditSearch)],
         };
         let always: &[(&str, &str, Action)] = match self.app.editing {

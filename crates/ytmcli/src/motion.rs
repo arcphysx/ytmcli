@@ -37,6 +37,8 @@ pub struct Motion {
     turned_page: Option<Instant>,
     /// The row in the middle of the lyrics, which follows the music smoothly.
     lyrics_row: Option<f64>,
+    /// Whether the lyrics are on their way to another row.
+    pub lyrics_move: bool,
     seconds: f64,
 }
 
@@ -58,6 +60,7 @@ impl Motion {
             volume_changed: None,
             turned_page: None,
             lyrics_row: None,
+            lyrics_move: false,
             seconds: 0.0,
         }
     }
@@ -141,7 +144,8 @@ impl Motion {
     pub fn scroll_lyrics(&mut self, target: f64) -> f64 {
         let from = self.lyrics_row.filter(|row| (row - target).abs() < 40.0).unwrap_or(target);
         let row = from + (target - from) * (1.0 - (-self.seconds * 9.0).exp());
-        self.lyrics_row = Some(if (row - target).abs() < 0.05 { target } else { row });
+        self.lyrics_move = (row - target).abs() >= 0.05;
+        self.lyrics_row = Some(if self.lyrics_move { row } else { target });
         row
     }
 

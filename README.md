@@ -27,6 +27,9 @@ There is no download for Macs with an Intel processor. You can still
 
 The app is called ytmcli, its command is `ytm`. Type that to start it.
 
+Most of the download is Chromium, the browser inside ytmcli. Updates are a few
+megabytes, except when they come with a newer Chromium.
+
 ytmcli keeps itself up to date. It tells you about a new version and
 installs it when you choose **Update now**. In the settings (`,`) you can let it
 install new versions automatically, or turn this off. `ytm update` does it
@@ -56,7 +59,7 @@ desktop's keyring: every Chromium on the computer shares it.
 
 ## How it works
 
-ytmcli has its own browser, [Chromium](https://bitbucket.org/chromiumembedded/cef),
+ytmcli has its own browser, [Chromium](https://github.com/chromiumembedded/cef),
 which opens the real music.youtube.com where nobody sees it. The terminal shows
 what that page is doing and presses its buttons for you.
 
@@ -72,8 +75,8 @@ what that page is doing and presses its buttons for you.
 - **Signing out forgets everything.** ytmcli deletes its browser's whole profile,
   with cookies, history and cache. That works without an internet connection too.
 - **It talks to two other places, and says so.** It asks GitHub whether there is
-  a new version, unless you turn that off. If you turn on exact lyrics timing, it
-  asks [LRCLIB](https://lrclib.net) about the songs whose lyrics you open.
+  a new version, unless you turn that off. When you open the lyrics tab, it asks
+  [LRCLIB](https://lrclib.net) for the lyrics of the song.
 - **Everything ytmcli adds is Rust.** The part that runs inside the page is
   compiled to WebAssembly, and only a short script to load it is JavaScript.
 
@@ -116,7 +119,7 @@ In the full-screen player, everything can be clicked, and `?` shows the keys:
 | `1` `2` `3` `4` | search, queue, playlists, lyrics |
 | `↑` `↓` `enter` | choose and play |
 | `p` | play a whole playlist |
-| `t` `f` | lyrics: exact timing on or off, follow the music again |
+| `f` | lyrics: follow the music again |
 | `i` `o` | sign in with Google, sign out |
 | `,` | settings |
 | `u` | update ytmcli |
@@ -133,19 +136,23 @@ iTerm2 labels them with what they do in ytmcli.
 
 ### Lyrics
 
-The lyrics tab is a small karaoke stage. YouTube Music knows the words of many
-songs but not when each line is sung, so at first ytmcli can only estimate it.
-Press `t` for exact timing: the words then change colour as they are sung, with a
-ball that jumps along, and a click on a line plays from there.
+The lyrics tab is a small karaoke stage. The words change colour as they are
+sung, with a ball that jumps along, and a click on a line plays from there.
 
-Exact timing comes from [LRCLIB](https://lrclib.net), a free community database.
-It is off until you turn it on, because LRCLIB is then told the title, artist and
-length of the songs whose lyrics you open.
+The lyrics and their timing come from [LRCLIB](https://lrclib.net), a free community
+database. While the lyrics tab is open, LRCLIB is told the title, artist and length
+of each song that plays.
+
+LRCLIB does not know every song, covers and remixes least of all. ytmcli then shows
+the words that YouTube Music has, if there are any, and says that they have no
+timing. They don't follow the music, so you scroll them yourself. `ytm lyrics`
+prints the same words.
 
 ### Memory
 
-The background player needs about 1.5 GB of memory, as a browser with one busy
-tab does. It quits by itself after 30 minutes without music
+The background player needs about half a gigabyte of memory, as a browser with one
+tab does. ytmcli hides the page from Chromium whenever it can, so that nothing is
+drawn that nobody sees. It quits by itself after 30 minutes without music
 or an open player.
 
 ## Build
@@ -208,7 +215,9 @@ cargo xtask version minor   # or major, patch, or a version such as 1.2.3
 
 It puts the new number into `Cargo.toml`, `Cargo.lock` and the changelog, and
 prints the commands to commit, tag and push it. GitHub then builds that tag for all
-three kinds of computers, as a draft that nobody sees yet. When it is done, sign and
+three kinds of computers, as a draft that nobody sees yet. Each kind gets three files:
+ytmcli, its Chromium, and both in one for version 0.1.1 and older and for a Linux
+without `xz`. When it is done, sign and
 publish it. From then on, installed copies offer it as an update.
 
 ```sh
@@ -247,5 +256,14 @@ Linux.
 
 ## License
 
-ytmcli is made by Arcphysx and available under the [MIT License](LICENSE). The
-Chromium browser that comes with it has its own licenses.
+ytmcli is made by Arcphysx and available under the [MIT License](LICENSE).
+
+It is made with many Rust libraries of other people. Every download lists them in
+`library-licenses/LIBRARIES.txt`, with their licenses.
+
+The browser that comes with it is not part of that. It is the
+[Chromium Embedded Framework](https://github.com/chromiumembedded/cef) with
+[Chromium](https://www.chromium.org), and has the licenses of those projects and of
+the many others in them. Every download has them in the folder `chromium-licenses`.
+The `README.txt` there also says what ytmcli leaves out of the browser and where its
+source code is. If you pass ytmcli on, pass that folder on too.

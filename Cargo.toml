@@ -20,6 +20,9 @@ serde_json = "1"
 
 [profile.release]
 strip = true
+# Smaller programs, for a longer build.
+lto = true
+codegen-units = 1
 
 # The page module is downloaded into the page as text, so size matters most.
 [profile.release.package.ytmcli-page]

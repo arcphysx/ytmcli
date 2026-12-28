@@ -1,17 +1,16 @@
 //! The stage: lyrics in front of a neon night.
 
-use super::{BARS, Canvas, dots::Dots};
+use super::{BARS, Canvas, cut_end, dots::Dots};
 use crate::{
     app::{Action, TargetKind},
     lyrics::Words,
     motion::BANDS,
-    songbook::Answer,
+    songbook::Search,
     theme::mix,
 };
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
-    text::{Line, Span},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use ytmcli_protocol::Track;
@@ -52,7 +51,11 @@ impl Canvas<'_> {
         self.credits(area);
         match self.app.songbook.words.take() {
             Some(words) => {
-                self.lines(text, &words);
+                if words.is_timed {
+                    self.lines(text, &words)
+                } else {
+                    self.page(text, &words)
+                }
                 self.app.songbook.words = Some(words);
             }
             None => self.no_words(text),
@@ -128,33 +131,11 @@ impl Canvas<'_> {
         dots.draw(self.buffer, area.x, area.y);
     }
 
-    /// Where the words come from and how exact their timing is, on the panel's border.
+    /// Where the words come from, on the panel's border.
     fn credits(&mut self, area: Rect) {
-        let theme = self.theme;
-        let songbook = &self.app.songbook;
-        let is_exact = songbook.words.as_ref().is_some_and(|words| words.is_exact);
-        let source = songbook.words.as_ref().map(|words| words.source.clone()).unwrap_or_default();
-        let state = match (&songbook.timing, self.app.settings.exact_lyrics) {
-            _ if is_exact => "EXACT",
-            (Answer::Waiting, _) => "ASKING LRCLIB…",
-            (Answer::Missing(_), true) => "ESTIMATED, LRCLIB HAS NONE",
-            _ => "ESTIMATED",
-        };
-        let chip = Line::from(vec![
-            Span::styled(" t", self.style(theme.accent).bold()),
-            Span::styled(" TIMING: ", theme.muted),
-            Span::styled(format!("{state} "), if is_exact { theme.good } else { theme.display }),
-        ]);
-        // Without words there is nothing to time.
-        let is_useful = songbook.words.is_some() || self.app.settings.exact_lyrics;
-        let width = chip.width() as u16;
-        let place = Rect { x: (area.right() - 1).saturating_sub(width), y: area.bottom(), width, height: 1 };
-        if width + 2 < area.width && is_useful {
-            self.text(place.x, place.y, width, chip, Style::new());
-            self.target(place, TargetKind::Button(Action::ExactLyrics));
-        }
-        if !source.is_empty() && source.width() as u16 + width + 6 < area.width {
-            self.text(area.x + 1, area.bottom(), area.width, format!(" {source} "), self.style(theme.muted));
+        if let Some(words) = &self.app.songbook.words {
+            let source = cut_end(&format!(" {} ", words.source), area.width.saturating_sub(2));
+            self.text(area.x + 1, area.bottom(), area.width, source, self.style(self.theme.muted));
         }
     }
 
@@ -162,18 +143,15 @@ impl Canvas<'_> {
 
     fn no_words(&mut self, area: Rect) {
         let songbook = &self.app.songbook;
-        let (text, more) = match (&self.app.player.track, &songbook.lyrics) {
+        let (text, more) = match (&self.app.player.track, &songbook.search) {
             (None, _) => ("Play a song to sing along.".into(), ""),
             _ if self.app.player.ad => ("The lyrics start after the advert.".into(), ""),
-            _ if self.app.is_waiting_for_words() => (format!("{} Looking for the lyrics…", self.spinner()), ""),
-            (_, Answer::Missing(reason)) => {
-                let more = match (&songbook.timing, self.app.settings.exact_lyrics) {
-                    (Answer::Missing(_), true) => "LRCLIB has none either.",
-                    _ => "Press t to look for them at LRCLIB.",
-                };
-                (format!("{reason}."), more)
-            }
-            _ => ("Waiting for the song…".into(), ""),
+            (_, Search::NotAsked) => ("Waiting for the song…".into(), ""),
+            (_, Search::Waiting) => (format!("{} Looking for the lyrics…", self.spinner()), ""),
+            (_, Search::Done) => match &songbook.problem {
+                Some(reason) => (format!("{reason}."), "Press 4 to try again."),
+                None => ("There are no lyrics for this song.".into(), "Neither LRCLIB nor YouTube Music has any."),
+            },
         };
         let y = area.y + area.height / 2;
         self.clear_sky(area, y, text.width());
@@ -190,6 +168,48 @@ impl Canvas<'_> {
             let width = (width as u16 + 4).min(area.width);
             let x = area.x + (area.width - width) / 2;
             self.text(x, y, width, " ".repeat(usize::from(width)), Style::new());
+        }
+    }
+
+    /// Lyrics without timing: a page to read, which only the user moves.
+    fn page(&mut self, area: Rect, words: &Words) {
+        let width = usize::from(area.width.saturating_sub(4)).max(10);
+        let notice = match &self.app.songbook.problem {
+            None => "Timing is not available for this song, so the lyrics won't follow the music.".to_owned(),
+            Some(reason) => format!("{reason}, so the lyrics won't follow the music. Press 4 to try again."),
+        };
+        // The notice stays while the words move below it.
+        let mut y = area.y;
+        let hint = "Scroll with ↑ ↓ or the mouse.".to_owned();
+        let notice = wrap(&notice, width).into_iter().map(|row| (row, self.theme.warning));
+        for (row, color) in notice.chain([(hint, self.theme.muted)]) {
+            if y < area.bottom() {
+                self.clear_sky(area, y, row.trim_end().width());
+                self.centered(area, y, row.trim_end(), self.style(color));
+                y += 1;
+            }
+        }
+        let area = Rect { y: y + 1, height: area.bottom().saturating_sub(y + 1), ..area };
+
+        let mut rows = Vec::new();
+        // The row in which each line begins.
+        let mut starts = Vec::new();
+        for line in &words.lines {
+            starts.push(rows.len());
+            rows.extend(wrap(&line.text, width));
+        }
+        // Nobody scrolls beyond the end.
+        let last = rows.len().saturating_sub(area.height.into());
+        let last = starts.iter().position(|start| *start >= last).unwrap_or_default();
+        let songbook = &mut self.app.songbook;
+        songbook.reading = songbook.reading.map(|line| line.min(last));
+        let first = starts.get(songbook.reading.unwrap_or_default()).copied().unwrap_or_default();
+        let first = self.app.motion.scroll_lyrics(first as f64).round() as usize;
+        for (row, y) in rows.iter().skip(first).zip(area.y..area.bottom()) {
+            let light = 0.2 + 0.8 * self.app.motion.arrival(usize::from(y - area.y));
+            let color = mix(self.buffer[(area.x, y)].bg, self.theme.text, light);
+            self.clear_sky(area, y, row.trim_end().width());
+            self.centered(area, y, row.trim_end(), self.style(color));
         }
     }
 
@@ -261,17 +281,10 @@ impl Canvas<'_> {
         let is_current = current == Some(row.line);
         let distance = row.line.abs_diff(middle);
         let nearness = [1.0, 0.72, 0.55, 0.42].get(distance).copied().unwrap_or(0.32);
-        if !(is_current && words.is_exact) {
+        if !is_current {
             let is_sung = current.is_some_and(|current| row.line < current);
-            let color = match (is_current, is_sung) {
-                (true, _) => faded(theme.display, 1.0),
-                (_, true) => faded(theme.muted, nearness),
-                _ => faded(theme.text, nearness),
-            };
-            let style = self.style(color);
-            let style = if is_current { style.bold() } else { style };
-            let style =
-                if words.is_exact && self.is_hovered(place) { style.fg(theme.detail).underlined() } else { style };
+            let style = self.style(faded(if is_sung { theme.muted } else { theme.text }, nearness));
+            let style = if self.is_hovered(place) { style.fg(theme.detail).underlined() } else { style };
             self.text(x, area.y, area.width, row.text.as_str(), style);
         } else {
             // The colour moves through the line while it is sung.
@@ -290,17 +303,15 @@ impl Canvas<'_> {
                 self.ball(place, &row.text, sung);
             }
         }
-        if words.is_exact {
-            self.target(place, TargetKind::Button(Action::SeekTo(line.start)));
-            // Dots count down to a line that follows a break.
-            let has_break = row.line == 0 || line.start - words.lines[row.line - 1].end > 1.0 || {
-                words.lines[row.line - 1].text.is_empty()
-            };
-            let wait = line.start - position;
-            if has_room_above && has_break && wait > 0.0 && wait <= COUNT_IN {
-                let dots = "● ".repeat(wait.ceil() as usize);
-                self.text(x, area.y - 1, 6, dots, self.style(theme.accent).add_modifier(Modifier::BOLD));
-            }
+        self.target(place, TargetKind::Button(Action::SeekTo(line.start)));
+        // Dots count down to a line that follows a break.
+        let has_break = row.line == 0 || line.start - words.lines[row.line - 1].end > 1.0 || {
+            words.lines[row.line - 1].text.is_empty()
+        };
+        let wait = line.start - position;
+        if has_room_above && has_break && wait > 0.0 && wait <= COUNT_IN {
+            let dots = "● ".repeat(wait.ceil() as usize);
+            self.text(x, area.y - 1, 6, dots, self.style(theme.accent).add_modifier(Modifier::BOLD));
         }
     }
 

@@ -69,7 +69,7 @@ impl Canvas<'_> {
             ("/", "search"),
             ("↑ ↓ enter", "choose and play"),
             ("p", "play a whole playlist"),
-            ("t  f", "lyrics: timing, follow"),
+            ("f", "lyrics: follow the music"),
         ];
         const APP: &[(&str, &str)] = &[
             ("1 2 3 4", "search to lyrics"),
@@ -164,7 +164,7 @@ impl Canvas<'_> {
     }
 
     fn settings(&mut self, area: Rect) {
-        let count = if self.app.has_keychain { 4 } else { 3 };
+        let count = if self.app.has_keychain { 3 } else { 2 };
         let height = count as u16 * 4 + 5;
         let inner = self.dialog(area, 64, height, "SETTINGS");
         let theme = self.theme;
@@ -179,18 +179,12 @@ impl Canvas<'_> {
             }
             false => ["This copy was built from its source and can't", "replace itself. This is for installed copies."],
         };
-        let timing = if self.app.settings.exact_lyrics { "ON" } else { "OFF" };
-        let about_timing = [
-            "LRCLIB knows when each line is sung. It is told the",
-            "title, artist and length of songs you open lyrics for.",
-        ];
         let opening = if self.app.settings.skip_opening { "OFF" } else { "ON" };
         let about_opening = ["Plays while ytmcli starts. Any key skips it.", ""];
         let place = PLACES[usize::from(self.app.settings.keychain)].0.to_uppercase();
         let about_place =
             ["Where ytmcli keeps your Google sign-in on this Mac.", "After a change, you sign in once more."];
         let rows = [
-            ("t", "Exact lyrics timing", timing, about_timing, Action::ExactLyrics),
             ("u", "New versions", updates, about_updates, Action::NextUpdates),
             ("o", "Opening animation", opening, about_opening, Action::Opening),
             ("k", "Google sign-in", &place, about_place, Action::AskKeychain),

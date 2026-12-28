@@ -78,6 +78,7 @@ mod tests {
     struct NoBrowser;
     impl Browser for NoBrowser {
         fn send_to_page(&self, _: Request) {}
+        fn show_page(&self, _: bool) {}
         fn sign_in(&self) {}
         fn show_window(&self) {}
         fn quit(&self) {}

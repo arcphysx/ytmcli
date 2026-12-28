@@ -26,7 +26,17 @@ const ABOUT: &str = "\
 # password manager. Without it, installed copies can never be updated again, and
 # whoever has it can give them any update.
 ";
-const ARCHIVES: [&str; 3] = ["ytmcli-linux-arm64.tar.gz", "ytmcli-linux-x64.tar.gz", "ytmcli-macos-arm64.tar.gz"];
+const ARCHIVES: [&str; 9] = [
+    "chromium-linux-arm64.tar.xz",
+    "chromium-linux-x64.tar.xz",
+    "chromium-macos-arm64.tar.xz",
+    "ytmcli-linux-arm64.tar.gz",
+    "ytmcli-linux-arm64.tar.xz",
+    "ytmcli-linux-x64.tar.gz",
+    "ytmcli-linux-x64.tar.xz",
+    "ytmcli-macos-arm64.tar.gz",
+    "ytmcli-macos-arm64.tar.xz",
+];
 
 /// The public half, which every copy of ytmcli carries.
 fn public_file(root: &Path) -> PathBuf {

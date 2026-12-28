@@ -17,6 +17,10 @@ use ytmcli_protocol::paths;
 /// others, such as those for debugging, any program could read the user's session.
 const SWITCHES: [&str; 2] = ["use-mock-keychain", "mute-audio"];
 
+/// Chromium keeps a spare process for the next page, which never comes. Google's
+/// pages still get processes of their own, apart from YouTube's.
+const PROCESS_LIMIT: &str = "1";
+
 /// Both sides of the bridge between page and engine must use the same names.
 pub fn bridge_config() -> MessageRouterConfig {
     MessageRouterConfig {
@@ -139,6 +143,9 @@ wrap_app! {
                     Some(&"autoplay-policy".into()),
                     Some(&"no-user-gesture-required".into()),
                 );
+                command_line.append_switch_with_value(Some(&"renderer-process-limit".into()), Some(&PROCESS_LIMIT.into()));
+                // The page is mostly hidden, but still has to answer at once.
+                command_line.append_switch(Some(&"disable-background-timer-throttling".into()));
                 for name in SWITCHES {
                     if std::env::args().any(|argument| argument.strip_prefix("--") == Some(name)) {
                         command_line.append_switch(Some(&name.into()));

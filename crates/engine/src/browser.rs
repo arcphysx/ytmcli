@@ -46,6 +46,15 @@ impl state::Browser for Host {
         on_main_thread(move || player::send(&browser, &request));
     }
 
+    fn show_page(&self, visible: bool) {
+        let Some(browser) = self.player() else { return };
+        on_main_thread(move || {
+            if let Some(host) = browser.host() {
+                host.was_hidden((!visible).into());
+            }
+        });
+    }
+
     fn sign_in(&self) {
         on_main_thread(|| window::open(SIGN_IN_URL));
     }

@@ -1,11 +1,13 @@
 //! Builds ytmcli and puts everything it needs into one folder.
 //!
 //! `cargo xtask build` does it with optimizations, `cargo xtask build --debug` without.
-//! `cargo xtask package` also makes the archive that a release offers for this
+//! `cargo xtask package` also makes the archives that a release offers for this
 //! kind of computer. `cargo xtask version minor` prepares the next one, and
 //! `cargo xtask publish` signs and publishes it with the key from `cargo xtask key`.
 
 mod chromium;
+mod licenses;
+mod package;
 mod signing;
 mod version;
 
@@ -60,26 +62,7 @@ fn main() -> Result<()> {
     let program = output.join("ytm");
     fs::copy(profile.join("ytm"), &program)?;
     println!("Built {}", program.display());
-    if archive { package(root, &target, &output, &chromium) } else { Ok(()) }
-}
-
-/// Packs the folder. The names are the ones that `install.sh` and the updater ask for.
-fn package(root: &Path, target: &Path, folder: &Path, chromium: &Path) -> Result<()> {
-    let processor = match env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "x64",
-        other => bail!("there are no releases for {other} processors"),
-    };
-    fs::copy(root.join("LICENSE"), folder.join("LICENSE"))?;
-    // Chromium's licenses have to come with it.
-    fs::copy(chromium.join("CREDITS.html"), folder.join("CHROMIUM-LICENSES.html"))?;
-    let archive = target.join(format!("ytmcli-{}-{processor}.tar.gz", env::consts::OS));
-    let mut pack = Command::new("tar");
-    // Without this, macOS adds a hidden file for every other one.
-    pack.env("COPYFILE_DISABLE", "1");
-    run(pack.arg("-czf").arg(&archive).arg("-C").arg(target).arg("ytmcli"))?;
-    println!("Packed {}", archive.display());
-    Ok(())
+    if archive { package::package(root, &target, &output, &chromium) } else { Ok(()) }
 }
 
 /// Which commit this is, for `ytm --version`. Unknown without Git.

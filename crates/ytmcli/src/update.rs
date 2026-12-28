@@ -8,17 +8,21 @@
 //! ~/.local/bin/ytm -> ../lib/ytmcli/current/ytm
 //! ```
 //!
-//! `install.sh` creates the same folders.
+//! `install.sh` creates the same folders. Chromium is most of a version, but rarely
+//! changes, so versions with the same one share its files.
 
 use crate::web;
 use anyhow::{Context, Result, bail, ensure};
-use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
-use sha2::{Digest, Sha256};
+use aws_lc_rs::{
+    digest,
+    signature::{ED25519, UnparsedPublicKey},
+};
+use lzma_rust2::XzReader;
 use std::{
     env,
     fmt::{self, Display},
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufReader, Read, Write},
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
@@ -32,6 +36,8 @@ const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 const KEYS: &str = include_str!("../release-key.pub");
 const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LARGEST_DOWNLOAD: u64 = 2 << 30;
+/// Says which Chromium a version has, and then which files that is.
+const CHROMIUM: &str = "chromium.txt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version([u32; 3]);
@@ -75,15 +81,15 @@ fn get(file: &str, limit: Duration) -> Result<ureq::http::Response<ureq::Body>> 
     }
 }
 
-/// The name of this computer's kind of download.
-fn archive() -> String {
+/// What the downloads for this kind of computer are called.
+fn platform() -> String {
     let system = env::consts::OS;
     let processor = match env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
         other => other,
     };
-    format!("ytmcli-{system}-{processor}.tar.gz")
+    format!("{system}-{processor}")
 }
 
 /// Where the installer has put ytmcli.
@@ -119,7 +125,8 @@ impl Installation {
         let target = self.folder.join(version.to_string());
         if !target.join("ytm").exists() {
             let _ = fs::remove_dir_all(&work);
-            let result = fetch(version, &work, progress)
+            let result = self
+                .fetch(version, &work, progress)
                 .and_then(|new| Ok(fs::rename(new, &target)?))
                 .with_context(|| format!("version {version} can't be installed"));
             let _ = fs::remove_dir_all(&work);
@@ -133,34 +140,64 @@ impl Installation {
         Ok(())
     }
 
+    /// Downloads and unpacks a version, and returns its folder.
+    fn fetch(&self, version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
+        /// The share of ytmcli itself. The rest is Chromium, which is much bigger.
+        const OWN: u64 = 5;
+        fs::create_dir_all(work)?;
+        let sums = text(&format!("download/v{version}/SHA256SUMS"))?;
+        let signature =
+            text(&format!("download/v{version}/SHA256SUMS.sig")).context("its signature can't be checked")?;
+        check_signature(version, &sums, &signature, KEYS)?;
+
+        let mut reported = 0;
+        let mut report = |percent: u64| {
+            if percent != reported {
+                reported = percent;
+                progress(percent as u8);
+            }
+        };
+        let platform = platform();
+        let new = work.join("ytmcli");
+        unpack(version, &format!("ytmcli-{platform}.tar.xz"), &sums, work, |percent| report(percent * OWN / 100))?;
+        if !self.versions().any(|(_, old)| share_chromium(&old, &new).is_ok()) {
+            let rest = |percent| report(OWN + percent * (99 - OWN) / 100);
+            unpack(version, &format!("chromium-{platform}.tar.xz"), &sums, work, rest)?;
+        }
+        report(100);
+
+        let answer = Command::new(new.join("ytm")).arg("-V").output().context("it does not run on this computer")?;
+        let expected = format!("ytmcli {version}");
+        ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, "it does not run on this computer");
+        Ok(new)
+    }
+
+    /// Every version that is here, and its folder.
+    fn versions(&self) -> impl Iterator<Item = (Version, PathBuf)> {
+        let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        entries.filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
+    }
+
     /// Removes the versions that nobody uses any more.
     fn tidy(&self, keep: &[&str]) {
-        for entry in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            let Some(name) = name.to_str().filter(|name| name.parse::<Version>().is_ok()) else { continue };
-            if !keep.contains(&name) {
-                let _ = fs::remove_dir_all(entry.path());
+        for (version, folder) in self.versions() {
+            if !keep.contains(&version.to_string().as_str()) {
+                let _ = fs::remove_dir_all(folder);
             }
         }
     }
 }
 
-/// Downloads and unpacks a version, and returns its folder.
-fn fetch(version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
-    fs::create_dir_all(work)?;
-    let name = archive();
-    let sums = text(&format!("download/v{version}/SHA256SUMS"))?;
-    let signature = text(&format!("download/v{version}/SHA256SUMS.sig")).context("its signature can't be checked")?;
-    check_signature(version, &sums, &signature, KEYS)?;
-    let expected = checksum(&sums, &name).with_context(|| format!("it is not available as {name}"))?;
-
+/// Downloads a file, and unpacks it if it is the one that the author has signed.
+fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: impl FnMut(u64)) -> Result<()> {
+    let expected = checksum(sums, name).with_context(|| format!("it is not available as {name}"))?;
     let mut answer = get(&format!("download/v{version}/{name}"), Duration::from_secs(60 * 60))?;
     let size = answer.body().content_length().unwrap_or(0).max(1);
     let mut source = answer.body_mut().with_config().limit(LARGEST_DOWNLOAD).reader();
-    let path = work.join(&name);
+    let path = work.join(name);
     let mut file = File::create(&path)?;
-    let mut hash = Sha256::new();
-    let (mut done, mut reported) = (0, 0);
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut done = 0;
     let mut part = vec![0; 128 << 10];
     loop {
         let length = match source.read(&mut part) {
@@ -173,25 +210,34 @@ fn fetch(version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<
         hash.update(&part[..length]);
         file.write_all(&part[..length])?;
         done += length as u64;
-        // Unpacking comes after 99.
-        let percent = (done * 99 / size).min(99) as u8;
-        if percent != reported {
-            reported = percent;
-            progress(percent);
-        }
+        progress((done * 100 / size).min(100));
     }
     drop(file);
-    ensure!(format!("{:x}", hash.finalize()) == expected, "the download is damaged");
+    ensure!(unhex(&expected).is_some_and(|expected| hash.finish().as_ref() == expected), "the download is damaged");
 
-    progress(100);
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(File::open(&path)?));
+    let mut archive = tar::Archive::new(XzReader::new(BufReader::new(File::open(&path)?), false));
     archive.set_preserve_permissions(true);
-    archive.unpack(work).context("the download can't be unpacked")?;
-    let new = work.join("ytmcli");
-    let answer = Command::new(new.join("ytm")).arg("-V").output().context("it does not run on this computer")?;
-    let expected = format!("ytmcli {version}");
-    ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, "it does not run on this computer");
-    Ok(new)
+    archive.unpack(work).context("the download can't be unpacked")
+}
+
+/// Lets a new version share the Chromium of an old one, if that is the right one.
+/// Fails without harm: unpacking the download then replaces what is there.
+fn share_chromium(old: &Path, new: &Path) -> Result<()> {
+    let wanted = fs::read_to_string(new.join(CHROMIUM))?;
+    ensure!(fs::read_to_string(old.join(CHROMIUM))? == wanted, "this is another one");
+    wanted.lines().skip(1).try_for_each(|part| link(&old.join(part), &new.join(part)))
+}
+
+/// Makes the same file or folder appear in a second place, without a copy.
+fn link(from: &Path, to: &Path) -> Result<()> {
+    if !from.is_dir() {
+        return Ok(fs::hard_link(from, to)?);
+    }
+    fs::create_dir_all(to)?;
+    fs::read_dir(from)?.try_for_each(|entry| {
+        let name = entry?.file_name();
+        link(&from.join(&name), &to.join(&name))
+    })
 }
 
 /// Fails unless one of the keys has signed this list of hashes for this version.
@@ -264,6 +310,31 @@ mod tests {
     fn this_copy_knows_a_key() {
         let keys = KEYS.lines().filter(|line| !line.starts_with('#')).map(|line| unhex(line).unwrap().len());
         assert_eq!(keys.collect::<Vec<_>>(), [32]);
+    }
+
+    #[test]
+    fn versions_share_the_same_chromium() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = env::temp_dir().join(format!("ytmcli-share-{}", std::process::id()));
+        let version = |name: &str, chromium: &str| {
+            let folder = folder.join(name);
+            fs::create_dir_all(folder.join("engine")).unwrap();
+            fs::write(folder.join(CHROMIUM), format!("{chromium}\nengine/lib\nengine/data\n")).unwrap();
+            folder
+        };
+        let (old, new, other) = (version("0.1.0", "one"), version("0.2.0", "one"), version("0.3.0", "two"));
+        fs::create_dir_all(old.join("engine/data/en")).unwrap();
+        fs::write(old.join("engine/data/en/words"), "hello").unwrap();
+        assert!(share_chromium(&old, &new).is_err(), "a file is missing");
+        fs::write(old.join("engine/lib"), "code").unwrap();
+        share_chromium(&old, &new).unwrap();
+        let inode = |folder: &Path| fs::metadata(folder.join("engine/lib")).unwrap().ino();
+        assert_eq!(inode(&old), inode(&new));
+        assert!(share_chromium(&old, &other).is_err() && !other.join("engine/lib").exists());
+        // The new version stays complete without the old one.
+        fs::remove_dir_all(&old).unwrap();
+        assert_eq!(fs::read_to_string(new.join("engine/data/en/words")).unwrap(), "hello");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

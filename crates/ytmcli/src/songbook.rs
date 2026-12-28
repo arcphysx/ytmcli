@@ -1,31 +1,28 @@
 //! The lyrics of the current song and where they stand.
 
-use crate::lyrics::{Timing, Words};
-use ytmcli_protocol::Lyrics;
+use crate::lyrics::Words;
 
-/// Something that has to be asked for.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Answer<T> {
+/// How far the search for the lyrics is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Search {
     #[default]
     NotAsked,
     Waiting,
-    Found(T),
-    /// The reason, for the user.
-    Missing(String),
+    Done,
 }
 
 #[derive(Debug, Default)]
 pub struct Songbook {
     /// The song that everything here belongs to.
     pub song: String,
-    pub lyrics: Answer<Lyrics>,
-    pub timing: Answer<Timing>,
+    pub search: Search,
+    /// Why LRCLIB could not be asked for the timing.
+    pub problem: Option<String>,
     pub words: Option<Words>,
-    /// The length that the words were spread over.
-    length: f64,
     /// The line being sung.
     pub current: Option<usize>,
-    /// The line in the middle while someone reads on their own.
+    /// The line in the middle while someone reads on their own. Without timing, the
+    /// one at the top.
     pub reading: Option<usize>,
 }
 
@@ -37,25 +34,20 @@ impl Songbook {
         }
     }
 
-    /// Chooses between exact and estimated words, whichever there are.
-    pub fn compose(&mut self, exact: bool, length: f64) {
-        self.length = length;
-        self.words = match (&self.timing, &self.lyrics) {
-            (Answer::Found(timing), _) if exact => Some(Words::exact(timing, length)),
-            (_, Answer::Found(lyrics)) if length > 0.0 => Some(Words::estimated(lyrics, length)),
-            _ => None,
-        };
-        let last = self.words.as_ref().map_or(0, |words| words.lines.len().saturating_sub(1));
-        self.reading = self.reading.map(|line| line.min(last)).filter(|_| self.words.is_some());
-    }
-
-    /// The length is only known once the song has loaded.
-    pub fn fits(&self, length: f64) -> bool {
-        (self.length - length).abs() < 1.0
+    /// Forgets a search that has failed, so that there will be another one.
+    pub fn retry(&mut self) {
+        if self.problem.is_some() && self.search == Search::Done {
+            *self = Self { song: std::mem::take(&mut self.song), ..Self::default() };
+        }
     }
 
     pub fn follow(&mut self, position: f64) {
         self.current = self.words.as_ref().and_then(|words| words.line_at(position));
+    }
+
+    /// Whether someone looks at another line than the one being sung.
+    pub fn is_reading_ahead(&self) -> bool {
+        self.reading.is_some() && self.words.as_ref().is_some_and(|words| words.is_timed)
     }
 
     /// Reads on by some lines, independent of the music.

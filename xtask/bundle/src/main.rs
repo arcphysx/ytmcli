@@ -4,13 +4,26 @@
 //! `cargo xtask` has to check Chromium before anything uses it.
 
 use anyhow::{Context, Result};
-use std::{env, path::Path};
+use std::{env, fs, path::Path};
 
 /// The arguments are the folder to fill and the one with the compiled programs.
 fn main() -> Result<()> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     let [output, profile] = &arguments[..] else { anyhow::bail!("use `cargo xtask build` instead") };
     bundle(Path::new(output), Path::new(profile)).context("cannot put the engine together")
+}
+
+/// Removes Chromium's translations except for one. The engine always runs in
+/// English, because it reads a few labels of the page.
+fn keep_language(folder: &Path, ending: &str, kept: &str) -> Result<()> {
+    anyhow::ensure!(folder.join(kept).exists(), "Chromium has no {kept}");
+    for entry in fs::read_dir(folder)? {
+        let (path, name) = entry.map(|entry| (entry.path(), entry.file_name()))?;
+        if name != kept && name.to_string_lossy().ends_with(ending) {
+            if path.is_dir() { fs::remove_dir_all(path)? } else { fs::remove_file(path)? }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -25,7 +38,8 @@ fn bundle(output: &Path, profile: &Path) -> Result<()> {
     let mut properties: plist::Dictionary = plist::from_file(&path)?;
     properties.insert("LSUIElement".into(), true.into());
     plist::to_file_xml(&path, &properties)?;
-    Ok(())
+    let framework = app.join("Contents/Frameworks/Chromium Embedded Framework.framework");
+    keep_language(&framework.join("Resources"), ".lproj", "en.lproj")
 }
 
 #[cfg(target_os = "linux")]
@@ -33,10 +47,12 @@ fn bundle(output: &Path, profile: &Path) -> Result<()> {
     let engine = output.join("engine");
     cef::build_util::linux::bundle(&engine, profile, "ytmcli-engine")?;
     // Chromium comes with more than 2 GB of debugging information.
-    let strip = std::process::Command::new("strip").arg("--strip-unneeded").arg(engine.join("libcef.so")).status();
+    let libraries = ["libcef.so", "libvk_swiftshader.so", "libvulkan.so.1"].map(|name| engine.join(name));
+    let strip = std::process::Command::new("strip").arg("--strip-unneeded").args(libraries).status();
     anyhow::ensure!(strip.context("cannot run strip")?.success(), "strip failed");
-    for leftover in ["CMakeLists.txt", "archive.json"] {
-        std::fs::remove_file(engine.join(leftover))?;
+    // `cargo xtask package` adds the credits together with the other licenses.
+    for leftover in ["CMakeLists.txt", "CREDITS.html", "archive.json"] {
+        fs::remove_file(engine.join(leftover))?;
     }
-    Ok(())
+    keep_language(&engine.join("locales"), ".pak", "en-US.pak")
 }
