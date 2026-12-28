@@ -13,6 +13,10 @@
 </p>
 
 <p align="center">
+  <a href="https://ko-fi.com/D5S42DAJBW"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+</p>
+
+<p align="center">
   <a href="#install">Install</a> ·
   <a href="#use">Use</a> ·
   <a href="#how-it-works">How it works</a> ·
