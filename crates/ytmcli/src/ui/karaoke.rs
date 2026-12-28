@@ -19,6 +19,8 @@ use ytmcli_protocol::Track;
 const BALL: [&str; 3] = ["⣤", "⠶", "⠛"];
 /// How early the dots count down to the next line, in seconds.
 const COUNT_IN: f64 = 3.0;
+/// How long a line takes to light up, in seconds.
+const LIGHT_UP: f64 = 0.15;
 /// Shorter breaks between lines go without notes.
 const BREAK: f64 = 4.0;
 
@@ -26,9 +28,8 @@ const BREAK: f64 = 4.0;
 struct Row {
     line: usize,
     text: String,
-    /// The columns of its line that come before it, and those of the whole line.
-    before: usize,
-    total: usize,
+    /// Whether its line begins here.
+    is_first: bool,
 }
 
 impl Canvas<'_> {
@@ -225,12 +226,8 @@ impl Canvas<'_> {
             if line == middle {
                 centre = place as f64 + (parts.len() - 1) as f64 / 2.0;
             }
-            let total = parts.iter().map(|part| part.width()).sum();
-            let mut before = 0;
-            for text in parts {
-                let width = text.width();
-                rows.push((place, Row { line, text, before, total }));
-                before += width;
+            for (part, text) in parts.into_iter().enumerate() {
+                rows.push((place, Row { line, text, is_first: part == 0 }));
                 place += 1;
             }
             place += gap;
@@ -244,7 +241,7 @@ impl Canvas<'_> {
             }
             let y = y as u16;
             let light = 0.2 + 0.8 * self.app.motion.arrival(usize::from(y - area.y));
-            let has_room_above = gap > 0 && y > area.y && row.before == 0;
+            let has_room_above = gap > 0 && y > area.y && row.is_first;
             self.row(Rect { y, height: 1, ..area }, row, words, position, light, has_room_above);
         }
     }
@@ -273,7 +270,7 @@ impl Canvas<'_> {
         }
 
         self.clear_sky(area, area.y, row.text.width());
-        if self.app.songbook.reading == Some(row.line) && row.before == 0 {
+        if self.app.songbook.reading == Some(row.line) && row.is_first {
             let mark = self.style(theme.accent).bold();
             self.text(x.saturating_sub(3), area.y, 1, "▸", mark);
             self.text(x + width + 2, area.y, 1, "◂", mark);
@@ -287,20 +284,22 @@ impl Canvas<'_> {
             let style = if self.is_hovered(place) { style.fg(theme.detail).underlined() } else { style };
             self.text(x, area.y, area.width, row.text.as_str(), style);
         } else {
-            // The colour moves through the line while it is sung.
-            let share = ((position - line.start) / (line.end - line.start).max(0.1)).clamp(0.0, 1.0);
-            let sung = share * row.total as f64 - row.before as f64;
+            // All of it at once, because nobody knows when the single words are sung.
+            let lit = ((position - line.start) / LIGHT_UP).clamp(0.0, 1.0);
             let mut column = 0.0;
             for character in row.text.chars() {
                 let size = character.width().unwrap_or_default() as f64;
-                let lit = ((sung - column) / size.max(1.0)).clamp(0.0, 1.0);
                 let color = mix(theme.text, theme.blend(column / f64::from(width)), lit);
                 let style = self.style(faded(color, 1.0)).bold();
                 self.text(x + column as u16, area.y, 2, character.to_string(), style);
                 column += size;
             }
-            if has_room_above && (0.0..f64::from(width)).contains(&sung) && share < 1.0 {
-                self.ball(place, &row.text, sung);
+            if has_room_above {
+                // The ball hops to the bass.
+                let bass = self.app.motion.levels[..BANDS / 4].iter().copied().fold(0.0, f64::max);
+                let ball = BALL[(bass * 2.99) as usize];
+                let style = self.style(faded(theme.accent, lit)).bold();
+                self.text(area.x + area.width / 2, area.y - 1, 1, ball, style);
             }
         }
         self.target(place, TargetKind::Button(Action::SeekTo(line.start)));
@@ -313,26 +312,6 @@ impl Canvas<'_> {
             let dots = "● ".repeat(wait.ceil() as usize);
             self.text(x, area.y - 1, 6, dots, self.style(theme.accent).add_modifier(Modifier::BOLD));
         }
-    }
-
-    /// Jumps from word to word above the line.
-    fn ball(&mut self, line: Rect, text: &str, sung: f64) {
-        let (mut start, mut column) = (0.0, 0.0);
-        let mut end = f64::from(line.width);
-        for character in text.chars() {
-            column += character.width().unwrap_or_default() as f64;
-            if character == ' ' {
-                if column > sung {
-                    end = column;
-                    break;
-                }
-                start = column;
-            }
-        }
-        let share = ((sung - start) / (end - start).max(1.0)).clamp(0.0, 1.0);
-        let height = 4.0 * share * (1.0 - share);
-        let ball = BALL[(height * 2.99) as usize];
-        self.text(line.x + sung as u16, line.y - 1, 1, ball, self.style(self.theme.accent).bold());
     }
 }
 

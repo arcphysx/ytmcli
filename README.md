@@ -156,12 +156,17 @@ iTerm2 labels them with what they do in ytmcli.
 
 ### Lyrics
 
-The lyrics tab is a small karaoke stage. The words change colour as they are
-sung, with a ball that jumps along, and a click on a line plays from there.
+The lyrics tab is a small karaoke stage. Each line lights up when it is sung, below
+a ball that hops to the bass, and a click on a line plays from there.
 
 The lyrics and their timing come from [LRCLIB](https://lrclib.net), a free community
 database. While the lyrics tab is open, LRCLIB is told the title, artist and length
 of each song that plays.
+
+LRCLIB often has several timings for a song, and some are too early or too late.
+ytmcli compares them with the music while it plays, by the same levels that move the
+meter, and changes to a better one if it hears that. This takes at least eight lines
+of singing. It records nothing, and sends nothing.
 
 LRCLIB does not know every song, covers and remixes least of all. ytmcli then shows
 the words that YouTube Music has, if there are any, and says that they have no

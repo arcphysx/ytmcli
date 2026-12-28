@@ -164,7 +164,8 @@ pub enum Job {
 pub enum News {
     Lyrics {
         song: String,
-        result: Result<Option<Words>, String>,
+        /// Every timing that LRCLIB has for it.
+        result: Result<Vec<Words>, String>,
     },
     Newest(Result<Option<String>, String>),
     Downloaded(u8),
@@ -511,7 +512,12 @@ impl App {
                 }
                 self.queue.scroll(0, self.list_height);
             }
-            EngineMessage::Levels(levels) => self.motion.hear(&levels),
+            EngineMessage::Levels(levels) => {
+                self.motion.hear(&levels);
+                if self.player.playing && !self.player.ad {
+                    self.songbook.hear(self.position(), &levels);
+                }
+            }
             EngineMessage::Response(Response { id, result }) => {
                 let Some(at) = self.pending.iter().position(|(pending, _)| *pending == id) else { return };
                 let (_, purpose) = self.pending.remove(at);
@@ -521,7 +527,7 @@ impl App {
                 }
                 match (result, purpose) {
                     (Ok(reply), purpose) => self.answer(purpose, reply),
-                    (Err(_), Purpose::Lyrics(song)) => self.show_lyrics(&song, None),
+                    (Err(_), Purpose::Lyrics(song)) => self.show_lyrics(&song, Vec::new()),
                     (Err(reason), _) => self.warn(clean_text(&reason)),
                 }
             }
@@ -557,7 +563,7 @@ impl App {
                 self.open = Some(OpenPlaylist { id, title, tracks: List::new(tracks) });
             }
             (Purpose::Lyrics(song), Reply::Lyrics(lyrics)) => {
-                return self.show_lyrics(&song, Some(Words::plain(&lyrics)));
+                return self.show_lyrics(&song, vec![Words::plain(&lyrics)]);
             }
             _ => return,
         }
@@ -593,9 +599,9 @@ impl App {
         }
     }
 
-    fn show_lyrics(&mut self, song: &str, words: Option<Words>) {
+    fn show_lyrics(&mut self, song: &str, versions: Vec<Words>) {
         if song == self.songbook.song {
-            (self.songbook.search, self.songbook.words) = (Search::Done, words);
+            self.songbook.open(versions);
             self.motion.turn_page();
         }
     }
@@ -634,7 +640,7 @@ impl App {
     pub fn news(&mut self, news: News) {
         match news {
             News::Lyrics { song, .. } if song != self.songbook.song => {}
-            News::Lyrics { song, result: Ok(Some(words)) } => self.show_lyrics(&song, Some(words)),
+            News::Lyrics { song, result: Ok(versions) } if !versions.is_empty() => self.show_lyrics(&song, versions),
             News::Lyrics { song, result } => {
                 self.songbook.problem = result.err().map(|reason| clean_text(&reason));
                 self.send(Command::Lyrics(song.clone()), Purpose::Lyrics(song));
@@ -1231,7 +1237,7 @@ mod tests {
     fn words(lines: &[&str]) -> Words {
         let starts = (1..).map(|at| f64::from(at) * 10.0);
         let lines = starts.zip(lines).map(|(start, text)| Line { start, end: start + 5.0, text: text.to_string() });
-        Words { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into() }
+        Words { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into(), length_off: 0.0 }
     }
 
     fn song(id: &str, title: &str) -> Song {
@@ -1485,7 +1491,7 @@ mod tests {
                 let lyrics = words(&["a", "", &"très long ".repeat(40)]);
                 stage.app.update = Update::Available("9.9.9".into());
                 for (tab, is_timed) in Tab::ALL.into_iter().map(|tab| (tab, true)).chain([(Tab::Lyrics, false)]) {
-                    stage.app.show_lyrics("a", Some(Words { is_timed, ..lyrics.clone() }));
+                    stage.app.show_lyrics("a", vec![Words { is_timed, ..lyrics.clone() }]);
                     stage.app.act(Action::Show(tab));
                     for overlay in [
                         None,
@@ -1587,7 +1593,7 @@ mod tests {
         assert_eq!(std::mem::take(&mut stage.app.jobs), [Job::FindLyrics(song("id0", "Song 0"))]);
         assert!(stage.screen().contains("Looking for the lyrics"));
         let lyrics = words(&["First line", "Second line", "Third line"]);
-        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(Some(lyrics)) });
+        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(vec![lyrics]) });
         stage.app.engine_message(EngineMessage::Player(Player { position: 21.0, ..playing() }));
         stage.wait(Duration::from_secs(1));
         assert_eq!(stage.app.songbook.current, Some(1));
@@ -1601,7 +1607,7 @@ mod tests {
         assert_eq!(stage.press(KeyCode::Enter), [Command::SeekTo(30.0)]);
         assert_eq!(stage.app.songbook.reading, None);
         // Late news about another song changes nothing.
-        stage.app.news(News::Lyrics { song: "old".into(), result: Ok(None) });
+        stage.app.news(News::Lyrics { song: "old".into(), result: Ok(Vec::new()) });
         assert!(stage.app.songbook.words.is_some());
     }
 
@@ -1610,7 +1616,7 @@ mod tests {
         let mut stage = Stage::with_results(1);
         stage.app.engine_message(EngineMessage::Player(playing()));
         stage.typed("4");
-        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(None) });
+        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(Vec::new()) });
         assert_eq!(stage.sent(), [Command::Lyrics("id0".into())]);
         assert!(stage.screen().contains("Looking for the lyrics"));
         let lines = (0..60).map(|at| format!("Line {at}.")).collect();
@@ -1662,7 +1668,7 @@ mod tests {
         let mut stage = Stage::with_results(1);
         stage.app.engine_message(EngineMessage::Player(playing()));
         stage.typed("4");
-        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(None) });
+        stage.app.news(News::Lyrics { song: "id0".into(), result: Ok(Vec::new()) });
         stage.sent();
         stage.answer(2, Err("YouTube Music has no lyrics for this song".into()));
         assert!(stage.screen().contains("There are no lyrics for this song"));

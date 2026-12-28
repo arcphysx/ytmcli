@@ -2,6 +2,7 @@
 
 mod app;
 mod commands;
+mod ear;
 mod engine;
 mod input;
 mod lyrics;

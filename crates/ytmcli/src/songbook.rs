@@ -1,6 +1,9 @@
 //! The lyrics of the current song and where they stand.
 
-use crate::lyrics::Words;
+use crate::{ear::Ear, lyrics::Words};
+
+/// How often it compares the timings with the music, in seconds.
+const COMPARE: f64 = 2.0;
 
 /// How far the search for the lyrics is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -19,6 +22,12 @@ pub struct Songbook {
     /// Why LRCLIB could not be asked for the timing.
     pub problem: Option<String>,
     pub words: Option<Words>,
+    /// All timings that LRCLIB has for the song, and the one in use.
+    versions: Vec<Words>,
+    version: usize,
+    ear: Ear,
+    /// Where in the song it last compared the timings with the music.
+    compared: f64,
     /// The line being sung.
     pub current: Option<usize>,
     /// The line in the middle while someone reads on their own. Without timing, the
@@ -37,7 +46,29 @@ impl Songbook {
     /// Forgets a search that has failed, so that there will be another one.
     pub fn retry(&mut self) {
         if self.problem.is_some() && self.search == Search::Done {
-            *self = Self { song: std::mem::take(&mut self.song), ..Self::default() };
+            let (song, ear) = (std::mem::take(&mut self.song), std::mem::take(&mut self.ear));
+            *self = Self { song, ear, ..Self::default() };
+        }
+    }
+
+    /// Opens the lyrics with the first of these versions, until the music says more.
+    pub fn open(&mut self, mut versions: Vec<Words>) {
+        self.search = Search::Done;
+        (self.words, self.version, self.compared) = (versions.first().cloned(), 0, f64::MIN);
+        versions.retain(|words| words.is_timed);
+        self.versions = versions;
+    }
+
+    /// Hears the levels of the music at this place.
+    pub fn hear(&mut self, position: f64, levels: &[u8]) {
+        self.ear.hear(position, levels);
+        // Nobody wants to lose the line that they are looking at.
+        if self.versions.is_empty() || self.reading.is_some() || (position - self.compared).abs() < COMPARE {
+            return;
+        }
+        self.compared = position;
+        if let Some(version) = self.ear.choose(&self.versions, self.version) {
+            (self.words, self.version) = (self.versions.get(version).cloned(), version);
         }
     }
 

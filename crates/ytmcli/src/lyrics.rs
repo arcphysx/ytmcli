@@ -13,6 +13,8 @@ use ytmcli_protocol::{Lyrics, clean_text};
 const LRCLIB: &str = "https://lrclib.net";
 /// Another recording of the same song usually has another length.
 const LENGTH_TOLERANCE: f64 = 3.0;
+/// As many as LRCLIB sends today.
+const VERSIONS: usize = 20;
 /// More than any song has. Everybody can add to LRCLIB, so nothing there may
 /// slow the player down.
 const LINES: usize = 1000;
@@ -46,24 +48,26 @@ pub struct Words {
     pub is_timed: bool,
     /// Whom to thank for them.
     pub source: String,
+    /// How much longer or shorter the recording is that the times are for, in seconds.
+    pub length_off: f64,
 }
 
 impl Words {
-    fn timed(timing: Timing, length: f64) -> Self {
+    fn timed(timing: Timing, length: f64, length_off: f64) -> Self {
         let ends: Vec<_> = timing.iter().skip(1).map(|(start, _)| *start).chain([length]).collect();
         let lines = timing.into_iter().zip(ends).map(|((start, text), end)| {
-            // Without a longer line, nobody holds a note for more than this.
-            let longest = 4.0 + text.chars().count() as f64 / 4.0;
+            // Nobody sings longer than this at one line. The rest is a break.
+            let longest = if text.is_empty() { f64::MAX } else { 4.0 + text.chars().count() as f64 / 4.0 };
             Line { start, end: end.clamp(start, start + longest), text }
         });
-        Self { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into() }
+        Self { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into(), length_off }
     }
 
     /// Only to read, because nobody knows when the lines are sung.
     pub fn plain(lyrics: &Lyrics) -> Self {
         let lines = lyrics.lines.iter().take(LINES).map(|text| Line { start: 0.0, end: 0.0, text: shortened(text) });
         let source = if lyrics.source.is_empty() { "Source: YouTube Music" } else { &lyrics.source };
-        Self { lines: lines.collect(), is_timed: false, source: source.into() }
+        Self { lines: lines.collect(), is_timed: false, source: source.into(), length_off: 0.0 }
     }
 
     /// The last line that has begun.
@@ -129,7 +133,8 @@ struct Candidate {
     synced_lyrics: Option<String>,
 }
 
-fn best(candidates: Vec<Candidate>, length: f64) -> Option<Timing> {
+/// All that fit, and first the one whose recording has the most similar length.
+fn fitting(candidates: Vec<Candidate>, length: f64) -> Vec<Words> {
     let distance = |candidate: &Candidate| (candidate.duration.unwrap_or(f64::MAX) - length).abs();
     let mut candidates: Vec<_> = candidates
         .into_iter()
@@ -138,13 +143,16 @@ fn best(candidates: Vec<Candidate>, length: f64) -> Option<Timing> {
     candidates.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
     candidates
         .into_iter()
-        .filter_map(|candidate| candidate.synced_lyrics)
-        .map(|text| parse_lrc(&text))
-        .find(|timing| timing.len() > 1)
+        .filter_map(|candidate| {
+            let timing = parse_lrc(candidate.synced_lyrics.as_deref()?);
+            (timing.len() > 1).then(|| Words::timed(timing, length, distance(&candidate)))
+        })
+        .take(VERSIONS)
+        .collect()
 }
 
-/// Asks LRCLIB. `None` means that it does not know the song.
-pub fn find(song: &Song) -> Result<Option<Words>> {
+/// Asks LRCLIB. It may know several timings for the song, or none.
+pub fn find(song: &Song) -> Result<Vec<Words>> {
     let server = crate::web::server("YTMCLI_LRCLIB", LRCLIB);
     let (title, artist) = search_terms(song);
     let mut answer = crate::web::agent(Duration::from_secs(15), &server)
@@ -155,7 +163,7 @@ pub fn find(song: &Song) -> Result<Option<Words>> {
         .context("LRCLIB can't be reached")?;
     let text = answer.body_mut().with_config().limit(8 << 20).read_to_string()?;
     let candidates: Vec<Candidate> = serde_json::from_str(&text).context("LRCLIB sent something unknown")?;
-    Ok(best(candidates, song.length).map(|timing| Words::timed(timing, song.length)))
+    Ok(fitting(candidates, song.length))
 }
 
 #[cfg(test)]
@@ -196,10 +204,10 @@ mod tests {
         let candidate =
             |duration, text: Option<&str>| Candidate { duration: Some(duration), synced_lyrics: text.map(Into::into) };
         let lines = "[00:01.00] a\n[00:02.00] b";
-        assert_eq!(best(vec![candidate(180.0, None), candidate(200.0, Some(lines))], 180.0), None);
+        assert!(fitting(vec![candidate(180.0, None), candidate(200.0, Some(lines))], 180.0).is_empty());
         let near = "[00:01.00] near\n[00:02.00] b";
-        let found = best(vec![candidate(182.5, Some(lines)), candidate(180.4, Some(near))], 180.0).unwrap();
-        assert_eq!(found[0].1, "near");
+        let found = fitting(vec![candidate(182.5, Some(lines)), candidate(180.4, Some(near))], 180.0);
+        assert_eq!((found.len(), found[0].lines[0].text.as_str(), found[1].length_off), (2, "near", 2.5));
     }
 
     #[test]
@@ -212,10 +220,13 @@ mod tests {
 
     #[test]
     fn lines_end_before_a_long_break() {
-        let words = Words::timed(vec![(10.0, "Hello".into()), (60.0, "Again".into())], 62.0);
+        let words = Words::timed(vec![(10.0, "Hello".into()), (60.0, "Again".into())], 62.0, 0.0);
         assert!(words.lines[0].end < 20.0);
         assert_eq!(words.lines[1].end, 62.0);
         assert_eq!((words.line_at(9.0), words.line_at(59.0)), (None, Some(0)));
+        // A break lasts until the next line.
+        let words = Words::timed(vec![(10.0, String::new()), (60.0, "Again".into())], 62.0, 0.0);
+        assert_eq!((words.lines[0].start, words.lines[0].end), (10.0, 60.0));
         assert_eq!(parse_length("3:55"), Some(235.0));
         assert_eq!(parse_length("live"), None);
     }

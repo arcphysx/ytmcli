@@ -7,6 +7,13 @@ from before.
 
 ## Unreleased
 
+- Lyrics fit the singing better. A line now lights up as a whole when it begins,
+  because nobody knows when its single words are sung. The colour used to crawl
+  through it, far behind the singer if a break followed.
+- LRCLIB often has several timings for a song, and some are too early or too late.
+  ytmcli now listens which one fits the music, and changes to it while the song plays.
+- Notes light up in turn during long breaks between verses, as they always should have.
+
 ## 0.2.0 (2026-12-28)
 
 - Lyrics follow the music exactly. The estimated timing and its setting are gone.
