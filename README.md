@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="A walk through ytmcli: installing it, searching for a song, the cassette going in, the queue, karaoke, playlists and shell commands">
+  <img src="docs/demo.gif" alt="A walk through ytmcli: installing it, searching for a song, the cassette going in, the queue, karaoke, likes, playlists and shell commands">
 </p>
 
 ytmcli works with free YouTube Music. Sign in with Google and it uses your own
