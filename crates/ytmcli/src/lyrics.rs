@@ -231,3 +231,18 @@ mod tests {
         assert_eq!(parse_length("live"), None);
     }
 }
+
+/// Asks the real server: `cargo test -p ytmcli -- --ignored`. The name says to people
+/// what does not work at the moment.
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn lyrics_with_timing() {
+        let (title, artist) = ("Get Lucky (feat. Pharrell Williams)".into(), "Daft Punk".into());
+        let versions = find(&Song { id: String::new(), title, artist, length: 369.0 }).unwrap();
+        assert!(versions.iter().any(|words| words.is_timed && words.lines.len() > 10), "{}", versions.len());
+    }
+}

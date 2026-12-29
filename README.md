@@ -310,8 +310,20 @@ GitHub counts them, ytmcli itself does not. It also needs `gh`, and write access
 the repository. GitHub deletes the views and clones after two weeks, so the command
 saves them in `~/.config/ytmcli-release/stats.json`.
 
-`cargo test -p ytmcli-engine -- --ignored` asks YouTube's real servers for songs, without
-an account. When music stops playing for everybody, it shows what has changed.
+GitHub runs the tests for every push, on macOS and Linux. Once a day it also asks the
+real servers of YouTube Music and LRCLIB, without an account, whether ytmcli still works
+with them. If something fails twice on both systems, an issue says what, and closes itself
+when everything works again. You can ask at any time, too:
+
+```sh
+cargo test -p ytmcli -p ytmcli-engine -- --ignored    # on your computer
+gh workflow run youtube.yml                           # on GitHub's
+```
+
+- **None of this uses an account.** Signing in, whole songs in the sound of Premium and
+  real changes to playlists still need a person to try them.
+- **GitHub stops the daily check after 60 days without a commit.** Its page below
+  "Actions" has a button to start it again.
 
 The hooks need [betterleaks](https://betterleaks.com). They
 stop commits that contain secrets, or your computer's or your own name.

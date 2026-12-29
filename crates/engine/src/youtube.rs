@@ -515,14 +515,18 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Asks the real servers, without an account: `cargo test -p ytmcli-engine -- --ignored`.
-/// When these fail, YouTube has changed something.
+/// When these fail, YouTube has changed something. GitHub runs them every day, and
+/// their names tell people what does not work at the moment.
 #[cfg(test)]
 mod live_tests {
     use super::*;
     use crate::{parts::frames, session::Session, vault::Vault};
     use std::path::PathBuf;
+    use ytmcli_protocol::{Change, Visibility};
 
     const SONG: &str = "AqMUhN5KdPQ";
+    /// One of YouTube Music's own, with more songs than fit on a page.
+    const PLAYLIST: &str = "RDCLAK5uy_nZiG9ehz_MQoWQxY5yElsLHCcG0tv9PRg";
 
     /// Someone who has never been here, and leaves nothing behind.
     struct Guest(YouTube, PathBuf);
@@ -532,6 +536,13 @@ mod live_tests {
             let home = std::env::temp_dir().join(format!("ytmcli-{name}-{}", std::process::id()));
             let session = Session::new(Vault::new(home.join("session"), None));
             Self(YouTube::new(session, Shelf(home.clone()), |_| {}), home)
+        }
+
+        /// Pretends to be signed in, which is enough to see where the web player is.
+        fn member(&self) -> Member {
+            let page = self.0.get_text(&format!("{MUSIC}/")).unwrap();
+            let page = page.replace("\"LOGGED_IN\":false", "\"LOGGED_IN\":true");
+            parse::home(&page).unwrap().member.unwrap()
         }
     }
 
@@ -551,24 +562,38 @@ mod live_tests {
 
     #[test]
     #[ignore = "needs the internet"]
-    fn songs_are_found_and_played() {
-        let Guest(youtube, _) = &Guest::new("songs");
-        assert!(!youtube.search("daft punk get lucky").unwrap().is_empty());
-        let queue = youtube.queue(&Start::Song(SONG.into())).unwrap();
-        assert!(queue.songs.len() > 10 && queue.songs[0].track.id == SONG);
-        let stream = youtube.stream(SONG).unwrap();
-        assert_eq!((stream.format, stream.track.title.as_str()), (None, "Love Again"));
-        check(youtube, &stream, 0);
-        check(youtube, &stream, stream.parts.len() - 1);
-        assert!(youtube.playlists().is_err());
+    fn searching() {
+        let Guest(youtube, _) = &Guest::new("search");
+        let songs = youtube.search("daft punk get lucky").unwrap();
+        let song = songs.iter().find(|song| song.title.starts_with("Get Lucky")).unwrap();
+        assert!(song.artist.contains("Daft Punk") && !song.id.is_empty() && !song.length.is_empty(), "{song:?}");
     }
 
     #[test]
     #[ignore = "needs the internet"]
-    fn the_better_sound_has_the_right_codes() {
-        let Guest(youtube, _) = &Guest::new("codes");
-        let page = youtube.get_text(&format!("{MUSIC}/")).unwrap().replace("\"LOGGED_IN\":false", "\"LOGGED_IN\":true");
-        let member = parse::home(&page).unwrap().member.unwrap();
+    fn similar_songs() {
+        let Guest(youtube, _) = &Guest::new("queue");
+        let queue = youtube.queue(&Start::Song(SONG.into())).unwrap();
+        assert!(queue.songs.len() > 10 && queue.songs[0].track.id == SONG);
+        let more = youtube.more(&queue.more.unwrap()).unwrap();
+        assert!(!more.songs.is_empty());
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn playing_songs() {
+        let Guest(youtube, _) = &Guest::new("songs");
+        let stream = youtube.stream(SONG).unwrap();
+        assert_eq!((stream.format, stream.track.title.as_str()), (None, "Love Again"));
+        check(youtube, &stream, 0);
+        check(youtube, &stream, stream.parts.len() - 1);
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn the_better_sound_of_premium() {
+        let guest = Guest::new("codes");
+        let (youtube, member) = (&guest.0, guest.member());
         for _ in 0..2 {
             let started = Instant::now();
             let (stream, sound) = youtube.better_stream(SONG, &member.player).unwrap();
@@ -578,7 +603,63 @@ mod live_tests {
         }
         // This is where the servers stop without Premium.
         assert!(youtube.premium_stream(SONG, &member).is_err());
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn the_history() {
+        let Guest(youtube, _) = &Guest::new("history");
         let answer = youtube.ask("player", watch(SONG, session::now() / (24 * 60 * 60))).unwrap();
         assert!(parse::history(&answer).is_some());
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn lyrics_without_timing() {
+        let Guest(youtube, _) = &Guest::new("lyrics");
+        let song = &youtube.search("daft punk get lucky").unwrap()[0];
+        let lyrics = youtube.lyrics(&song.id).unwrap();
+        assert!(lyrics.lines.len() > 10, "{lyrics:?}");
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn opening_playlists() {
+        let Guest(youtube, _) = &Guest::new("playlist");
+        let Reply::Playlist { title, visibility, tracks } = youtube.playlist(PLAYLIST).unwrap() else { panic!() };
+        assert!(!title.is_empty() && visibility.is_none());
+        assert!(tracks.len() > 100, "only {} songs", tracks.len());
+        assert!(tracks.iter().all(|song| !song.id.is_empty() && song.entry.is_empty()));
+    }
+
+    /// Nobody can change anything without an account. The servers say so if they
+    /// understand what ytmcli wants, and something else if not.
+    #[test]
+    #[ignore = "needs the internet"]
+    fn changing_playlists_and_likes() {
+        let guest = Guest::new("changes");
+        let (youtube, member) = (&guest.0, guest.member());
+        let visitor = Visitor { member: Some(member), ..youtube.visitor().unwrap() };
+        let (playlist, song, entry) = (|| "PL".to_owned(), || SONG.to_owned(), || "0123456789ABCDEF".to_owned());
+        let changes = [
+            Change::Like { song: song(), on: true },
+            Change::Like { song: song(), on: false },
+            Change::Add { playlist: playlist(), song: song() },
+            Change::Remove { playlist: playlist(), song: song(), entry: entry() },
+            Change::PutBack { playlist: playlist(), song: song(), before: None },
+            Change::Move { playlist: playlist(), entry: entry(), before: None },
+            Change::Create { title: "Test".into(), song: Some(song()) },
+            Change::Rename { playlist: playlist(), title: "Test".into() },
+            Change::ShowTo { playlist: playlist(), visibility: Visibility::Unlisted },
+            Change::Delete { playlist: playlist() },
+        ];
+        let is_clear = |answer: &Failure| matches!(answer, Failure::Refused(reason) if reason.contains("error 401"));
+        for change in changes {
+            *lock(&youtube.visitor) = Some(visitor.clone());
+            let answer = youtube.change(&change).unwrap_err();
+            assert!(is_clear(&answer), "{change:?}: {answer}");
+        }
+        let answer = youtube.ask_once("playlist/get_add_to_playlist", json!({ "videoIds": [SONG] })).unwrap_err();
+        assert!(is_clear(&answer), "where a song can go: {answer}");
     }
 }

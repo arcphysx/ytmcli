@@ -1,0 +1,134 @@
+# Asks the real servers of YouTube Music and LRCLIB every day whether ytmcli still
+# works with them, without an account. They change without telling anybody.
+#
+# When something fails, an issue says what, and it closes itself when everything works
+# again. That needs two failures on two computers each, because YouTube takes some of
+# GitHub's computers for robots now and then.
+#
+# GitHub stops this after 60 days without a commit. "Enable workflow" on its page below
+# "Actions" starts it again. "Run workflow" there does not wait for the next day.
+name: YouTube check
+
+on:
+  schedule:
+    - cron: "17 22 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Two at once could both open an issue.
+concurrency:
+  group: youtube
+
+jobs:
+  check:
+    name: Ask from ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --no-self-update --profile minimal
+          rustup default stable
+      - run: cargo test --locked --no-run --package ytmcli --package ytmcli-engine
+      - name: Ask the servers
+        env:
+          PAUSE: 600
+        run: |
+          mkdir result
+          ask() {
+            cargo test --locked --no-fail-fast --package ytmcli --package ytmcli-engine -- --ignored 2>&1 |
+              tee result/output
+          }
+          ask || { sleep "$PAUSE"; ask; } || {
+            sed -n 's/^test .*live_tests::\([a-z_]*\) \.\.\. FAILED$/\1/p' result/output | tr _ ' ' > result/failed
+            # Without a name, the check itself is broken. That is no news about YouTube.
+            [ -s result/failed ]
+          }
+          touch result/failed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.runner }}
+          path: result
+          if-no-files-found: error
+          retention-days: 7
+
+  report:
+    name: Tell what is broken
+    needs: check
+    runs-on: ubuntu-slim
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: results
+      - name: Open, renew or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: ytmcli has trouble with YouTube Music
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          sort results/*/failed | uniq -d | sed 's/^/- /' > everywhere
+          sort results/*/failed | uniq -u | sed 's/^/- /' > somewhere
+          issue=$(gh issue list --state open --app github-actions --json number,title \
+            --jq '.[] | select(.title == env.TITLE) | .number' | head -n 1)
+
+          if [ -s somewhere ]; then
+            echo "::warning::On one computer only, something failed. The summary says what."
+            { echo 'This failed on one computer only, which says little:'; echo; cat somewhere; echo; } \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ ! -s everywhere ]; then
+            echo 'ytmcli works with YouTube Music and LRCLIB.' >> "$GITHUB_STEP_SUMMARY"
+            [ -z "$issue" ] || gh issue close "$issue" --comment "Everything works again: $RUN"
+            exit
+          fi
+
+          {
+            echo 'A daily check has found that this does not work at the moment:'
+            echo
+            cat everywhere
+            echo
+            echo 'YouTube Music or LRCLIB has probably changed something. It is not your installation or your'
+            echo 'account. An update of ytmcli has to fix it, and this issue closes itself when all is well.'
+            echo
+            echo "[What the check did]($RUN), and what it heard:"
+            # Four spaces make it code, whatever the servers have sent.
+            for output in results/*/output; do
+              echo
+              echo "On $(basename "$(dirname "$output")"):"
+              echo
+              grep -A 3 ' panicked at ' "$output" | cut -c 1-300 | head -n 60 | sed 's/^/    /'
+            done
+            if grep -qi 'not a bot' results/*/output; then
+              echo
+              echo 'YouTube may only take the computers of GitHub for robots. Try it on another one:'
+              echo '`cargo test --package ytmcli-engine -- --ignored`'
+            fi
+          } > body
+          cat body >> "$GITHUB_STEP_SUMMARY"
+          echo '::warning::Something is broken. The issue says what.'
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file body
+          else
+            gh issue create --title "$TITLE" --body-file body --label bug --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi
