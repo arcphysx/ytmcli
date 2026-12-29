@@ -7,6 +7,8 @@ from before.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-29)
+
 - ytmcli plays the music itself now, and no longer has a browser inside. It downloads
   about 5 MB instead of more than 100 MB, and needs about 30 MB of memory while music
   plays instead of about 450 MB.
