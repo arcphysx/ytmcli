@@ -8,8 +8,7 @@
 //! ~/.local/bin/ytm -> ../lib/ytmcli/current/ytm
 //! ```
 //!
-//! `install.sh` creates the same folders. Chromium is most of a version, but rarely
-//! changes, so versions with the same one share its files.
+//! `install.sh` creates the same folders.
 
 use crate::web;
 use anyhow::{Context, Result, bail, ensure};
@@ -35,9 +34,7 @@ const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 /// access to the releases is not enough to give anybody a wrong one.
 const KEYS: &str = include_str!("../release-key.pub");
 const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const LARGEST_DOWNLOAD: u64 = 2 << 30;
-/// Says which Chromium a version has, and then which files that is.
-const CHROMIUM: &str = "chromium.txt";
+const LARGEST_DOWNLOAD: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version([u32; 3]);
@@ -142,8 +139,6 @@ impl Installation {
 
     /// Downloads and unpacks a version, and returns its folder.
     fn fetch(&self, version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
-        /// The share of ytmcli itself. The rest is Chromium, which is much bigger.
-        const OWN: u64 = 5;
         fs::create_dir_all(work)?;
         let sums = text(&format!("download/v{version}/SHA256SUMS"))?;
         let signature =
@@ -151,21 +146,14 @@ impl Installation {
         check_signature(version, &sums, &signature, KEYS)?;
 
         let mut reported = 0;
-        let mut report = |percent: u64| {
+        let report = |percent| {
             if percent != reported {
                 reported = percent;
-                progress(percent as u8);
+                progress(percent);
             }
         };
-        let platform = platform();
+        unpack(version, &format!("ytmcli-{}.tar.xz", platform()), &sums, work, report)?;
         let new = work.join("ytmcli");
-        unpack(version, &format!("ytmcli-{platform}.tar.xz"), &sums, work, |percent| report(percent * OWN / 100))?;
-        if !self.versions().any(|(_, old)| share_chromium(&old, &new).is_ok()) {
-            let rest = |percent| report(OWN + percent * (99 - OWN) / 100);
-            unpack(version, &format!("chromium-{platform}.tar.xz"), &sums, work, rest)?;
-        }
-        report(100);
-
         let answer = Command::new(new.join("ytm")).arg("-V").output().context("it does not run on this computer")?;
         let expected = format!("ytmcli {version}");
         ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, "it does not run on this computer");
@@ -176,6 +164,14 @@ impl Installation {
     fn versions(&self) -> impl Iterator<Item = (Version, PathBuf)> {
         let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
         entries.filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
+    }
+
+    /// Removes the versions before this one, once their engine is gone.
+    pub fn remove_older(&self) {
+        let own: Version = OWN_VERSION.parse().expect("Cargo checks this version");
+        for (_, folder) in self.versions().filter(|(version, _)| *version < own) {
+            let _ = fs::remove_dir_all(folder);
+        }
     }
 
     /// Removes the versions that nobody uses any more.
@@ -189,7 +185,7 @@ impl Installation {
 }
 
 /// Downloads a file, and unpacks it if it is the one that the author has signed.
-fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: impl FnMut(u64)) -> Result<()> {
+fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: impl FnMut(u8)) -> Result<()> {
     let expected = checksum(sums, name).with_context(|| format!("it is not available as {name}"))?;
     let mut answer = get(&format!("download/v{version}/{name}"), Duration::from_secs(60 * 60))?;
     let size = answer.body().content_length().unwrap_or(0).max(1);
@@ -210,7 +206,7 @@ fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: i
         hash.update(&part[..length]);
         file.write_all(&part[..length])?;
         done += length as u64;
-        progress((done * 100 / size).min(100));
+        progress((done * 100 / size).min(100) as u8);
     }
     drop(file);
     ensure!(unhex(&expected).is_some_and(|expected| hash.finish().as_ref() == expected), "the download is damaged");
@@ -218,26 +214,6 @@ fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: i
     let mut archive = tar::Archive::new(XzReader::new(BufReader::new(File::open(&path)?), false));
     archive.set_preserve_permissions(true);
     archive.unpack(work).context("the download can't be unpacked")
-}
-
-/// Lets a new version share the Chromium of an old one, if that is the right one.
-/// Fails without harm: unpacking the download then replaces what is there.
-fn share_chromium(old: &Path, new: &Path) -> Result<()> {
-    let wanted = fs::read_to_string(new.join(CHROMIUM))?;
-    ensure!(fs::read_to_string(old.join(CHROMIUM))? == wanted, "this is another one");
-    wanted.lines().skip(1).try_for_each(|part| link(&old.join(part), &new.join(part)))
-}
-
-/// Makes the same file or folder appear in a second place, without a copy.
-fn link(from: &Path, to: &Path) -> Result<()> {
-    if !from.is_dir() {
-        return Ok(fs::hard_link(from, to)?);
-    }
-    fs::create_dir_all(to)?;
-    fs::read_dir(from)?.try_for_each(|entry| {
-        let name = entry?.file_name();
-        link(&from.join(&name), &to.join(&name))
-    })
 }
 
 /// Fails unless one of the keys has signed this list of hashes for this version.
@@ -313,31 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn versions_share_the_same_chromium() {
-        use std::os::unix::fs::MetadataExt;
-        let folder = env::temp_dir().join(format!("ytmcli-share-{}", std::process::id()));
-        let version = |name: &str, chromium: &str| {
-            let folder = folder.join(name);
-            fs::create_dir_all(folder.join("engine")).unwrap();
-            fs::write(folder.join(CHROMIUM), format!("{chromium}\nengine/lib\nengine/data\n")).unwrap();
-            folder
-        };
-        let (old, new, other) = (version("0.1.0", "one"), version("0.2.0", "one"), version("0.3.0", "two"));
-        fs::create_dir_all(old.join("engine/data/en")).unwrap();
-        fs::write(old.join("engine/data/en/words"), "hello").unwrap();
-        assert!(share_chromium(&old, &new).is_err(), "a file is missing");
-        fs::write(old.join("engine/lib"), "code").unwrap();
-        share_chromium(&old, &new).unwrap();
-        let inode = |folder: &Path| fs::metadata(folder.join("engine/lib")).unwrap().ino();
-        assert_eq!(inode(&old), inode(&new));
-        assert!(share_chromium(&old, &other).is_err() && !other.join("engine/lib").exists());
-        // The new version stays complete without the old one.
-        fs::remove_dir_all(&old).unwrap();
-        assert_eq!(fs::read_to_string(new.join("engine/data/en/words")).unwrap(), "hello");
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
     fn only_installed_copies_can_be_replaced() {
         let folder = env::temp_dir().join(format!("ytmcli-update-{}", std::process::id()));
         let own = folder.join(OWN_VERSION);
@@ -351,6 +302,9 @@ mod tests {
         installation.tidy(&[OWN_VERSION, "0.0.2"]);
         let exists = |name: &str| folder.join(name).exists();
         assert!(exists(OWN_VERSION) && exists("0.0.2") && exists("notes") && !exists("0.0.1"));
+        fs::create_dir_all(folder.join("999.0.0")).unwrap();
+        installation.remove_older();
+        assert!(exists(OWN_VERSION) && exists("999.0.0") && exists("notes") && !exists("0.0.2"));
         fs::remove_dir_all(folder).unwrap();
     }
 }

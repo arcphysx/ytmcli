@@ -1,7 +1,7 @@
 //! Labels for the function keys on a MacBook's Touch Bar.
 //!
 //! iTerm2 lets programs name them. Other terminals show plain F-keys, and the
-//! Touch Bar's own media controls work through the browser in any terminal.
+//! Touch Bar's own media controls work through the engine in any terminal.
 
 use std::{env, fmt::Write};
 

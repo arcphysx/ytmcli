@@ -1,12 +1,15 @@
 //! YouTube Music in your terminal.
 
 mod app;
+mod browser;
 mod commands;
 mod ear;
 mod engine;
 mod input;
+mod keychain;
 mod lyrics;
 mod motion;
+mod paste;
 mod settings;
 mod shell;
 mod songbook;
@@ -19,7 +22,7 @@ mod update;
 mod web;
 
 use anyhow::{Result, ensure};
-use clap::{CommandFactory, Parser, Subcommand, ValueHint};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use commands::{Seek, Volume};
 use shell::Shell;
 use std::{
@@ -27,7 +30,7 @@ use std::{
     process::ExitCode,
 };
 use update::Installation;
-use ytmcli_protocol::Command;
+use ytmcli_protocol::{Command, Visibility};
 
 /// YouTube Music in your terminal.
 ///
@@ -85,8 +88,40 @@ enum Task {
     Queue,
     /// Print the lyrics of the current song
     Lyrics,
-    /// List your playlists
-    Playlists,
+    /// Like the song that is playing
+    Like {
+        /// Like the best match for these words instead
+        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        song: Option<String>,
+    },
+    /// Take the like back
+    Unlike {
+        /// Take it from the best match for these words instead
+        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        song: Option<String>,
+    },
+    /// Add the song that is playing to one of your playlists
+    Add {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        playlist: Vec<String>,
+        /// Add the best match for these words instead
+        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        song: Option<String>,
+    },
+    /// Take the song that is playing out of one of your playlists
+    Remove {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        playlist: Vec<String>,
+        /// Take out the song with these words in its title or artist instead
+        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        song: Option<String>,
+    },
+    /// List your playlists, or change them
+    #[command(args_conflicts_with_subcommands = true)]
+    Playlists {
+        #[command(subcommand)]
+        task: Option<PlaylistTask>,
+    },
     /// Play one of your playlists by name
     Playlist {
         #[arg(required = true, value_hint = ValueHint::Other)]
@@ -98,11 +133,15 @@ enum Task {
         #[arg(long)]
         json: bool,
     },
-    /// Sign in with Google, in a browser window
-    Login,
+    /// Sign in with Google, in a window
+    Login {
+        /// Use the sign-in of your own browser instead, which you copy from there
+        #[arg(long)]
+        paste: bool,
+    },
     /// Sign out and forget the Google account
     Logout,
-    /// Open YouTube Music in a browser window
+    /// Open YouTube Music itself in your browser
     Window,
     /// Stop the music and the background player
     Quit,
@@ -119,6 +158,50 @@ enum Task {
         #[arg(short, long)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum PlaylistTask {
+    /// List the songs of a playlist
+    Show {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        name: Vec<String>,
+    },
+    /// Make a new playlist that only you can see
+    Create {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        name: Vec<String>,
+    },
+    /// Give a playlist another name: rename "Road trip" "Trips"
+    Rename {
+        #[arg(value_hint = ValueHint::Other)]
+        name: String,
+        #[arg(value_hint = ValueHint::Other)]
+        new_name: String,
+    },
+    /// Choose who can see a playlist: share "Road trip" link
+    Share {
+        #[arg(value_hint = ValueHint::Other)]
+        name: String,
+        with: Audience,
+    },
+    /// Delete a playlist
+    Delete {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        name: Vec<String>,
+        /// Do not ask first
+        #[arg(short, long)]
+        yes: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Audience {
+    /// Only you
+    Nobody,
+    /// Everyone who has the link
+    Link,
+    Everyone,
 }
 
 fn long_version() -> String {
@@ -152,10 +235,28 @@ fn run(arguments: Arguments) -> Result<()> {
         Task::Search { query } => commands::search(&query.join(" ")),
         Task::Queue => commands::queue(),
         Task::Lyrics => commands::lyrics(),
-        Task::Playlists => commands::playlists(),
+        Task::Like { song } => commands::like(true, song.as_deref()),
+        Task::Unlike { song } => commands::like(false, song.as_deref()),
+        Task::Add { playlist, song } => commands::add(&playlist.join(" "), song.as_deref()),
+        Task::Remove { playlist, song } => commands::remove(&playlist.join(" "), song.as_deref()),
+        Task::Playlists { task: None } => commands::playlists(),
+        Task::Playlists { task: Some(task) } => match task {
+            PlaylistTask::Show { name } => commands::show_playlist(&name.join(" ")),
+            PlaylistTask::Create { name } => commands::create_playlist(&name.join(" ")),
+            PlaylistTask::Rename { name, new_name } => commands::rename_playlist(&name, &new_name),
+            PlaylistTask::Share { name, with } => {
+                let visibility = match with {
+                    Audience::Nobody => Visibility::Private,
+                    Audience::Link => Visibility::Unlisted,
+                    Audience::Everyone => Visibility::Public,
+                };
+                commands::show_playlist_to(&name, visibility)
+            }
+            PlaylistTask::Delete { name, yes } => commands::delete_playlist(&name.join(" "), yes),
+        },
         Task::Playlist { name } => commands::playlist(&name.join(" ")),
         Task::Status { json } => commands::status(json),
-        Task::Login => commands::login(),
+        Task::Login { paste } => commands::login(paste),
         Task::Logout => commands::logout(),
         Task::Window => commands::window(),
         Task::Quit => commands::quit(),

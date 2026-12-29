@@ -1,5 +1,7 @@
 //! A one-line text field.
 
+use ratatui::crossterm::event::KeyCode;
+
 #[derive(Default)]
 pub struct Input {
     text: Vec<char>,
@@ -22,6 +24,25 @@ impl Input {
             self.text.insert(self.cursor, character);
             self.cursor += 1;
         }
+    }
+
+    /// Returns false for keys that don't edit anything.
+    pub fn edit(&mut self, code: KeyCode, control: bool) -> bool {
+        match code {
+            KeyCode::Char('u') if control => self.clear(),
+            KeyCode::Char('w') if control => self.delete_word(),
+            KeyCode::Char('a') if control => self.home(),
+            KeyCode::Char('e') if control => self.end(),
+            KeyCode::Char(character) if !control => self.insert(character.encode_utf8(&mut [0; 4])),
+            KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete => self.delete(),
+            KeyCode::Left => self.left(),
+            KeyCode::Right => self.right(),
+            KeyCode::Home => self.home(),
+            KeyCode::End => self.end(),
+            _ => return false,
+        }
+        true
     }
 
     pub fn backspace(&mut self) {

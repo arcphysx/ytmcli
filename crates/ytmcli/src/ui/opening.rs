@@ -5,7 +5,10 @@ use super::{
     AUTHOR, Canvas, LETTER_GAP, SMALL_LETTERS,
     pixels::{self, Light, Pixels, between, color, light, plus, times},
 };
-use crate::app::{Action, TargetKind};
+use crate::{
+    app::{Action, TargetKind},
+    web,
+};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -137,7 +140,7 @@ impl Canvas<'_> {
         picture.draw(&mut screen, area, None);
         let credit = self.titles(&mut screen, area, &scene, time, 1.0 - gone * 4.0);
         if let Some(credit) = credit.filter(|_| gone == 0.0) {
-            self.target(credit, TargetKind::Button(Action::OpenProject));
+            self.target(credit, TargetKind::Button(Action::ShowPage(web::PROJECT)));
         }
 
         // The player shows through at the horizon first.

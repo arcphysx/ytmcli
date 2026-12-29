@@ -26,11 +26,16 @@ struct Count {
     uniques: u64,
 }
 
-/// The downloads of one version. Old ones have no Chromium of their own.
+/// What only the archives with a whole browser reached, which version 0.2 had.
+const BROWSER: u64 = 20_000_000;
+
+/// The downloads of one version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Downloads {
     app: u64,
-    chromium: Option<u64>,
+    /// The first ones on a computer. Nobody knows that about version 0.1.
+    #[serde(alias = "chromium")]
+    new: Option<u64>,
 }
 
 /// What is saved. Days are written as 2030-01-02.
@@ -91,6 +96,7 @@ struct Release {
 #[derive(Deserialize)]
 struct Asset {
     name: String,
+    size: u64,
     download_count: u64,
 }
 
@@ -172,11 +178,17 @@ impl History {
 
 impl Release {
     fn downloads(&self) -> Downloads {
-        let count = |kind: &str| {
-            let files = self.assets.iter().filter(|asset| asset.name.starts_with(kind));
+        let count = |is_wanted: &dyn Fn(&Asset) -> bool| {
+            let files = self.assets.iter().filter(|asset| is_wanted(asset));
             files.map(|asset| asset.download_count).reduce(|sum, count| sum + count)
         };
-        Downloads { app: count("ytmcli-").unwrap_or_default(), chromium: count("chromium-") }
+        let is_app = |asset: &Asset| asset.name.starts_with("ytmcli-");
+        let is_browser = |asset: &Asset| asset.name.starts_with("chromium-") && asset.size > BROWSER;
+        // Updates kept the browser, if there was one. Now, only the installer takes this file.
+        let is_first = |asset: &Asset| is_app(asset) && asset.name.ends_with(".tar.gz");
+        let has_updates = self.assets.iter().any(|asset| asset.name.ends_with(".tar.xz"));
+        let new = count(&is_browser).or_else(|| count(&is_first).filter(|_| has_updates));
+        Downloads { app: count(&is_app).unwrap_or_default(), new }
     }
 }
 
@@ -222,24 +234,24 @@ fn write_report(text: &mut String, history: &History, now: &Now, today: &str) ->
         }
     }
 
-    writeln!(text, "\n{:<20}{:>8}{:>10}", "Downloads", "ytmcli", "Chromium")?;
+    writeln!(text, "\n{:<20}{:>8}{:>10}", "Downloads", "All", "Installs")?;
     for release in now.releases.iter().filter(|release| !release.draft) {
-        let Downloads { app, chromium } = release.downloads();
-        let chromium = chromium.map_or("-".to_owned(), |count| count.to_string());
-        writeln!(text, "{:<20}{app:>8}{chromium:>10}", release.tag_name)?;
+        let Downloads { app, new } = release.downloads();
+        let new = new.map_or("-".to_owned(), |count| count.to_string());
+        writeln!(text, "{:<20}{app:>8}{new:>10}", release.tag_name)?;
     }
     let sum = |versions: &BTreeMap<String, Downloads>| {
-        let chromium: u64 = versions.values().filter_map(|version| version.chromium).sum();
-        (versions.values().map(|version| version.app).sum::<u64>(), chromium)
+        let new: u64 = versions.values().filter_map(|version| version.new).sum();
+        (versions.values().map(|version| version.app).sum::<u64>(), new)
     };
-    let (app, chromium) = history.downloads.get(today).map(sum).unwrap_or_default();
-    writeln!(text, "{:<20}{app:>8}{chromium:>10}", "All")?;
+    let (app, new) = history.downloads.get(today).map(sum).unwrap_or_default();
+    writeln!(text, "{:<20}{app:>8}{new:>10}", "All")?;
     if let Some((day, versions)) = history.downloads.range(..today.to_owned()).next_back() {
         let before = sum(versions);
-        let (app, chromium) = (app.saturating_sub(before.0), chromium.saturating_sub(before.1));
-        writeln!(text, "{:<20}{app:>8}{chromium:>10}", format!("New since {day}"))?;
+        let (app, new) = (app.saturating_sub(before.0), new.saturating_sub(before.1));
+        writeln!(text, "{:<20}{app:>8}{new:>10}", format!("New since {day}"))?;
     }
-    writeln!(text, "\nChromium is the best sign of new installs, because updates reuse the one that is there.")?;
+    writeln!(text, "\nThe installer and the updates take different files. Before 0.2.0, they did not.")?;
     writeln!(text, "GitHub's own builds, bots and your tests count too.")
 }
 
@@ -251,7 +263,7 @@ mod tests {
     const DAY: u64 = 24 * 60 * 60;
 
     /// GitHub's answers: views and clones on these days of January, and the downloads.
-    fn now(days: &[(u64, u64)], app: u64, chromium: u64) -> Now {
+    fn now(days: &[(u64, u64)], app: u64, new: u64) -> Now {
         let traffic = |name: &str| {
             let list: Vec<_> = days
                 .iter()
@@ -260,11 +272,16 @@ mod tests {
             let sum: u64 = days.iter().map(|(_, count)| count).sum();
             serde_json::from_value(json!({"count": sum, "uniques": 3, name: list})).unwrap()
         };
-        let file = |name: &str, count: u64| json!({"name": name, "download_count": count, "size": 1});
+        let file = |name: &str, count: u64| json!({"name": name, "download_count": count, "size": 1_000});
+        let browser =
+            |count: u64| json!({"name": "chromium-linux-x64.tar.xz", "download_count": count, "size": 100_000_000});
         let releases = json!([
-            {"tag_name": "v3.0.0", "draft": true, "assets": [file("ytmcli-linux-x64.tar.xz", 9)]},
+            {"tag_name": "v4.0.0", "draft": true, "assets": [file("ytmcli-linux-x64.tar.xz", 9)]},
+            {"tag_name": "v3.0.0", "draft": false, "assets": [
+                file("chromium-linux-x64.tar.xz", 30), file("ytmcli-linux-x64.tar.gz", 4), file("ytmcli-linux-x64.tar.xz", 40),
+            ]},
             {"tag_name": "v2.0.0", "draft": false, "assets": [
-                file("SHA256SUMS", 50), file("VERSION", 70), file("chromium-linux-x64.tar.xz", chromium),
+                file("SHA256SUMS", 50), file("VERSION", 70), browser(new),
                 file("ytmcli-linux-x64.tar.gz", 1), file("ytmcli-linux-x64.tar.xz", app),
             ]},
             {"tag_name": "v1.0.0", "draft": false, "assets": [file("ytmcli-linux-x64.tar.gz", 5)]},
@@ -292,6 +309,9 @@ mod tests {
         assert_eq!(history.add(&now(&[], 1, 0), "2030-02-07", 38 * DAY), 6);
         let saved = serde_json::to_vec(&history).unwrap();
         assert_eq!(serde_json::from_slice::<History>(&saved).unwrap(), history);
+        // This is how it was saved before 0.3.0.
+        let old: Downloads = serde_json::from_value(json!({"app": 5, "chromium": 2})).unwrap();
+        assert_eq!(old, Downloads { app: 5, new: Some(2) });
     }
 
     #[test]
@@ -306,11 +326,12 @@ mod tests {
         assert!(report_1.starts_with("ytmcli on GitHub: 7 stars, 2 forks\n"));
         assert_eq!(row(&report_1, "2030-01-02").as_deref(), Some("8 3 8 3"));
         assert_eq!(row(&report_1, "example.com").as_deref(), Some("4 2"));
-        // Neither checksums nor drafts count, and version 1 had no Chromium of its own.
+        // Neither checksums nor drafts count, and version 1 had one file for everything.
+        assert_eq!(row(&report_1, "v3.0.0").as_deref(), Some("44 4"));
         assert_eq!(row(&report_1, "v2.0.0").as_deref(), Some("3 1"));
         assert_eq!(row(&report_1, "v1.0.0").as_deref(), Some("5 -"));
-        assert_eq!(row(&report_1, "All").as_deref(), Some("8 1"));
-        for missing in ["2030-01-01", "v3.0.0", "Since", "New since"] {
+        assert_eq!(row(&report_1, "All").as_deref(), Some("52 5"));
+        for missing in ["2030-01-01", "v4.0.0", "Since", "New since"] {
             assert_eq!(row(&report_1, missing), None);
         }
 
@@ -319,7 +340,7 @@ mod tests {
         let report_2 = report(&history, &second, "2030-01-16");
         assert_eq!(row(&report_2, "Last 14 days").as_deref(), Some("5 3 5 3"));
         assert_eq!(row(&report_2, "Since 2030-01-02").as_deref(), Some("13 ? 13 ?"));
-        assert_eq!(row(&report_2, "All").as_deref(), Some("12 3"));
+        assert_eq!(row(&report_2, "All").as_deref(), Some("56 7"));
         assert_eq!(row(&report_2, "New since 2030-01-02").as_deref(), Some("4 2"));
     }
 

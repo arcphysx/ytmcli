@@ -1,6 +1,15 @@
-//! The few requests that ytmcli makes itself. The browser does all others.
+//! The few requests that this program makes itself. The engine does all others.
 
-use std::{sync::Once, time::Duration};
+use std::{
+    os::unix::process::CommandExt,
+    process::{Command, Stdio},
+    sync::Once,
+    time::Duration,
+};
+
+/// The two pages that people can open from here.
+pub const PROJECT: &str = env!("CARGO_PKG_REPOSITORY");
+pub const MUSIC: &str = "https://music.youtube.com";
 
 /// Sends requests that take no longer than `limit`. Addresses on the internet
 /// have to be encrypted; only a test server on this computer may do without.
@@ -21,4 +30,17 @@ pub fn agent(limit: Duration, server: &str) -> ureq::Agent {
 /// The server to use, which tests replace by their own.
 pub fn server(variable: &str, usual: &str) -> String {
     std::env::var(variable).ok().filter(|server| !server.is_empty()).unwrap_or_else(|| usual.into())
+}
+
+/// Opens an address in the user's own browser. Returns whether that worked.
+pub fn show(address: &str) -> bool {
+    Command::new(if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" })
+        .arg(address)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // The browser may belong to this program from now on, but not to this terminal.
+        .process_group(0)
+        .status()
+        .is_ok_and(|status| status.success())
 }

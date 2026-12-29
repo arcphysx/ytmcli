@@ -1,23 +1,26 @@
-//! Messages exchanged between the three parts of ytmcli.
+//! Messages between ytmcli in a terminal and its engine, which plays the music.
 //!
-//! ```text
-//! ytmcli (terminal) <-- socket --> ytmcli-engine (browser) <-- bridge --> page module (WebAssembly)
-//! ```
-//!
-//! On the socket, every message is one line of JSON.
+//! They go through a socket. Every message is one line of JSON.
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod paths;
 
 /// Raised whenever a message changes shape, so that a running engine from an
 /// older build is replaced instead of misunderstood.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 4;
+
+/// What the engine calls itself on the internet, and its sign-in window as well:
+/// Google would distrust a session that changes its browser.
+pub const SAFARI: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) \
+                          Version/26.0 Safari/605.1.15";
+
+/// How the sign-in window ends when the system blocks the sandbox around web pages.
+pub const NO_SANDBOX: i32 = 126;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Track {
-    /// YouTube video ID. Empty when the page does not show one.
+    /// YouTube video ID.
     #[serde(deserialize_with = "clean")]
     pub id: String,
     #[serde(deserialize_with = "clean")]
@@ -29,6 +32,12 @@ pub struct Track {
     /// Length as YouTube Music prints it, such as `3:34`.
     #[serde(deserialize_with = "clean")]
     pub length: String,
+    /// Whether the user likes it. `None` until YouTube Music has said so.
+    #[serde(default)]
+    pub liked: Option<bool>,
+    /// Which entry of the user's own playlist this is. Empty in every other list.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub entry: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -39,6 +48,77 @@ pub struct Playlist {
     pub title: String,
     #[serde(deserialize_with = "clean")]
     pub detail: String,
+}
+
+/// Where a song can go.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub playlist: Playlist,
+    /// Whether the song is in there already.
+    pub has_song: bool,
+}
+
+/// Who can see a playlist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    #[default]
+    Private,
+    /// Everyone who has its link.
+    Unlisted,
+    Public,
+}
+
+/// What the user can change in their account.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Like {
+        song: String,
+        on: bool,
+    },
+    Add {
+        playlist: String,
+        song: String,
+    },
+    Remove {
+        playlist: String,
+        song: String,
+        entry: String,
+    },
+    /// Undoes [`Change::Remove`]. Without `before`, the song goes to the end.
+    PutBack {
+        playlist: String,
+        song: String,
+        /// The entry that follows.
+        before: Option<String>,
+    },
+    Move {
+        playlist: String,
+        entry: String,
+        /// The entry that follows. Without one, it goes to the end.
+        before: Option<String>,
+    },
+    /// Makes a playlist that only the user can see.
+    Create {
+        title: String,
+        song: Option<String>,
+    },
+    Rename {
+        playlist: String,
+        title: String,
+    },
+    ShowTo {
+        playlist: String,
+        visibility: Visibility,
+    },
+    Delete {
+        playlist: String,
+    },
+    /// Takes someone else's playlist out of the user's library.
+    Leave {
+        playlist: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,11 +138,9 @@ pub struct Player {
     /// Seconds.
     pub duration: f64,
     pub volume: u8,
-    /// An advert is playing. YouTube Music ignores most controls until it ends.
-    pub ad: bool,
-    /// `None` when the current page layout does not show it.
+    /// `None` until a song has been chosen.
     pub shuffle: Option<bool>,
-    /// `None` when the current page layout does not show it.
+    /// `None` until a song has been chosen.
     pub repeat: Option<Repeat>,
 }
 
@@ -85,7 +163,7 @@ pub struct Lyrics {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Session {
-    /// YouTube Music is still loading.
+    /// The engine is still connecting to YouTube Music.
     #[default]
     Loading,
     SignedOut,
@@ -93,11 +171,9 @@ pub enum Session {
         /// The account has YouTube Music Premium.
         premium: bool,
     },
-    /// The browser window is open and waiting for the user.
+    /// The sign-in window is open and waiting for the user.
     WindowOpen,
-    /// Google is showing a page, such as a consent form, that only the user can answer.
-    NeedsAttention,
-    /// YouTube Music could not be loaded.
+    /// YouTube Music can't be reached.
     Offline,
 }
 
@@ -128,12 +204,15 @@ pub enum Command {
     PlayQueueItem(usize),
     /// Asks for the lyrics of the song with this ID.
     Lyrics(String),
+    /// Asks which playlists the song with this ID can go into.
+    Choices(String),
+    Change(Change),
     /// Turns [`EngineMessage::Levels`] on or off for this connection.
     Meter(bool),
-    /// Opens the browser window on Google's sign-in page.
+    /// Opens a window with Google's sign-in page.
     SignIn,
-    /// Opens the browser window on YouTube Music itself.
-    ShowWindow,
+    /// Signs in with the cookies of a browser where the user already is.
+    SignInWith(String),
     Quit,
 }
 
@@ -152,6 +231,16 @@ pub enum Reply {
         tracks: Vec<Track>,
     },
     Playlists(Vec<Playlist>),
+    Playlist {
+        #[serde(deserialize_with = "clean")]
+        title: String,
+        /// `None` unless the playlist is the user's own.
+        visibility: Option<Visibility>,
+        tracks: Vec<Track>,
+    },
+    Choices(Vec<Choice>),
+    /// The ID of a new playlist, or of a new entry in one.
+    Created(String),
     Lyrics(Lyrics),
 }
 
@@ -185,17 +274,6 @@ pub enum EngineMessage {
     Levels(Vec<u8>),
 }
 
-/// What the page module sends to the engine.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PageMessage {
-    Ready { signed_in: bool, premium: bool },
-    Response(Response),
-    Player(Player),
-    Queue(Queue),
-    Levels(Vec<u8>),
-}
-
 pub fn encode<T: Serialize>(message: &T) -> String {
     serde_json::to_string(message).expect("protocol messages always serialize")
 }
@@ -204,7 +282,7 @@ pub fn decode<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     serde_json::from_str(text).map_err(|error| error.to_string())
 }
 
-/// Page text ends up in a terminal, where control characters are instructions.
+/// Text from the internet ends up in a terminal, where control characters are instructions.
 /// This drops them, so that a song title cannot move the cursor or worse.
 pub fn clean_text(text: &str) -> String {
     let printable = text.chars().map(|c| if c.is_control() { ' ' } else { c });
@@ -254,13 +332,13 @@ mod tests {
     }
 
     #[test]
-    fn page_headings_lose_their_line_breaks() {
+    fn headings_lose_their_line_breaks() {
         let reply = decode(r#"{"tracks":{"title":"\n  Road trip\n","tracks":[]}}"#);
         assert_eq!(reply, Ok(Reply::Tracks { title: "Road trip".into(), tracks: vec![] }));
     }
 
     #[test]
     fn unknown_messages_are_errors() {
-        assert!(decode::<PageMessage>(r#"{"surprise":1}"#).is_err());
+        assert!(decode::<EngineMessage>(r#"{"surprise":1}"#).is_err());
     }
 }

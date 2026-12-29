@@ -7,6 +7,29 @@ from before.
 
 ## Unreleased
 
+- ytmcli plays the music itself now, and no longer has a browser inside. It downloads
+  about 5 MB instead of more than 100 MB, and needs about 30 MB of memory while music
+  plays instead of about 450 MB.
+- This also means that ytmcli is not the official player any more. It shows no
+  adverts, and YouTube's terms of service don't allow such a player. "How it works" in
+  the README says what that means for you.
+- **Please sign in once more**, with `i` or `ytm login`. The old sign-in was inside the
+  browser, which goes with the first start of this version.
+- **Your playlists can be changed.** Add songs to them with `a`, make new ones with `c`,
+  and take songs out, move them, rename and delete playlists, or choose who can see
+  them. The shell can do it with `ytm add`, `ytm remove` and `ytm playlists`.
+- Songs can be liked, with `v` or `ytm like`. A heart marks them.
+- With YouTube Music Premium, songs play with 256 kbit/s.
+- The sign-in opens in a small window. `ytm login --paste` takes the sign-in of your
+  own browser instead, on computers without a screen for example.
+- The songs that you play appear in your YouTube Music history, if you are signed in.
+- On Linux, ytmcli no longer needs a graphical session. The sign-in window needs
+  WebKitGTK.
+- `w` and `ytm window` open YouTube Music in your own browser.
+- `ytm status --json` no longer has the field `ad`. The song has a new one, `liked`.
+- On Linux, the old browser may leave an entry called "Chromium Safe Storage" in your
+  keyring. Every Chromium on the computer shares it, so ytmcli leaves it alone.
+
 ## 0.2.1 (2026-12-28)
 
 - Lyrics fit the singing better. A line now lights up as a whole when it begins,

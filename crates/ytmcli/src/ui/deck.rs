@@ -204,7 +204,6 @@ impl Canvas<'_> {
         let player = self.app.player.clone();
         let (lamp, state) = match () {
             _ if player.track.is_none() => (theme.line, "■ STOPPED"),
-            _ if player.ad => (theme.warning, "● ADVERT"),
             _ if player.playing => (theme.good, "► PLAYING"),
             _ => (theme.display, "▌▌PAUSED"),
         };
@@ -229,7 +228,20 @@ impl Canvas<'_> {
         // A new song lights up like a sign that was just switched on.
         let light = 0.2 + 0.8 * self.app.motion.share(self.app.motion.loaded, LOADING);
         let title_color = mix(theme.panel, theme.text, light);
-        self.text(area.x, area.y + 1, area.width, fit(&title, area.width), self.style(title_color).bold());
+        let is_liked = player.track.as_ref().is_some_and(|track| track.liked == Some(true));
+        let mut room = area.width;
+        if self.app.is_signed_in() && player.track.is_some() && area.width >= 40 {
+            let buttons = [
+                ("V", if is_liked { "♥" } else { "♡" }, Action::Like { playing: true }),
+                ("A", "+", Action::AddToPlaylist { playing: true }),
+            ];
+            room -= 12;
+            let mut x = area.right() - 11;
+            for (key, label, action) in buttons {
+                x = self.button(x, area.y + 1, key, label, action) + 1;
+            }
+        }
+        self.text(area.x, area.y + 1, room, fit(&title, room), self.style(title_color).bold());
         let detail_color = mix(theme.panel, theme.detail, light);
         self.text(area.x, area.y + 2, area.width, fit(&detail, area.width), self.style(detail_color));
 
@@ -317,10 +329,10 @@ impl Canvas<'_> {
 
     fn progress(&mut self, area: Rect) {
         let theme = self.theme;
-        let (duration, ad) = (self.app.player.duration, self.app.player.ad);
+        let duration = self.app.player.duration;
         let last = f64::from(area.width.max(2) - 1);
         let lit = (f64::from(area.width) * self.app.progress()).round() as u16;
-        let hovered = self.app.mouse.filter(|mouse| area.contains(*mouse) && duration > 0.0 && !ad);
+        let hovered = self.app.mouse.filter(|mouse| area.contains(*mouse) && duration > 0.0);
         // A gleam runs along the part that has played.
         let gleam = self.app.time() % 3.5 / 1.6 * (last + 12.0) - 6.0;
         for at in 0..area.width {
@@ -330,7 +342,6 @@ impl Canvas<'_> {
                 false => 0.0,
             };
             let color = match () {
-                _ if at < lit && ad => theme.warning,
                 _ if at + 1 == lit => theme.text,
                 _ if at < lit => mix(theme.blend(place), theme.text, shine),
                 _ if hovered.is_some_and(|mouse| at <= mouse.x - area.x) => theme.muted,
@@ -344,9 +355,7 @@ impl Canvas<'_> {
             let x = mouse.x.saturating_sub(width / 2).clamp(area.x, area.right() - width);
             self.text(x, area.y, width, time, Style::new().fg(theme.ink).bg(theme.display).bold());
         }
-        if !ad {
-            self.target(area, TargetKind::Progress);
-        }
+        self.target(area, TargetKind::Progress);
     }
 
     /// The deck's piano keys and the volume control. The underlined letters are

@@ -1,15 +1,21 @@
 //! The commands that print something and return to the shell.
 
 use crate::{
-    engine::{self, Engine, HAS_KEYCHAIN},
+    browser,
+    engine::{self, Engine},
+    keychain,
+    paste::pasted,
     settings::{PLACES, Settings},
     ui::clock,
     update::{self, Installation},
+    web,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::io::{IsTerminal, Write, stdin, stdout};
-use ytmcli_protocol::{Command, EngineMessage, Player, Playlist, Queue, Repeat, Reply, Session, Track, paths};
+use ytmcli_protocol::{
+    Change, Command, EngineMessage, Player, Playlist, Queue, Repeat, Reply, Session, Track, Visibility, paths,
+};
 
 /// The engine, for commands that make no sense without music.
 fn running() -> Result<Engine> {
@@ -22,6 +28,9 @@ fn started() -> Result<Engine> {
         return Ok(engine);
     }
     eprintln!("Starting YouTube Music…");
+    if browser::was_here() {
+        eprintln!("This version works without a browser. If you were signed in, run `ytm login` once more.");
+    }
     Engine::start()
 }
 
@@ -133,6 +142,179 @@ fn find_playlist<'a>(playlists: &'a [Playlist], name: &str) -> Option<&'a Playli
         .or_else(|| find(|title, name| title.contains(name)))
 }
 
+// ---- Changes to playlists and likes ----
+
+/// Finds the playlist to change. A wrong one would be worse than none.
+fn the_playlist<'a>(playlists: impl IntoIterator<Item = &'a Playlist>, name: &str) -> Result<&'a Playlist> {
+    let wanted = name.trim().to_lowercase();
+    let known = playlists.into_iter().map(|playlist| (playlist.title.to_lowercase(), playlist));
+    let similar: Vec<_> = known.filter(|(title, _)| title.contains(&wanted)).collect();
+    let same: Vec<_> = similar.iter().filter(|(title, _)| *title == wanted).collect();
+    match (same.as_slice(), similar.as_slice()) {
+        ([(_, playlist)], _) | ([], [(_, playlist)]) => Ok(playlist),
+        ([], []) => bail!("you have no playlist called \"{name}\""),
+        ([], _) => {
+            let titles: Vec<_> = similar.iter().map(|(_, playlist)| playlist.title.as_str()).collect();
+            bail!("\"{name}\" fits several playlists: {}", titles.join(", "))
+        }
+        _ => bail!("you have several playlists called \"{name}\". Choose one in the full-screen player"),
+    }
+}
+
+/// The best match for these words, or the song that is playing.
+fn the_song(engine: &mut Engine, words: Option<&str>) -> Result<Track> {
+    let (song, problem) = match words {
+        Some(words) => (tracks_of(engine, Command::Search(words.into()))?.into_iter().next(), "no songs found"),
+        None => (status_of(engine)?.1.track, "nothing is playing. Name a song with --song"),
+    };
+    song.filter(|song| !song.id.is_empty()).context(problem)
+}
+
+fn open_playlist(engine: &mut Engine, id: &str) -> Result<(Option<Visibility>, Vec<Track>)> {
+    match engine.ask(Command::OpenPlaylist(id.into()))? {
+        Reply::Playlist { visibility, tracks, .. } => Ok((visibility, tracks)),
+        _ => bail!("the engine gave an unexpected answer"),
+    }
+}
+
+/// Finds one of the user's own playlists.
+fn own_playlist(engine: &mut Engine, name: &str) -> Result<(Playlist, Visibility, Vec<Track>)> {
+    let playlist = the_playlist(&playlists_of(engine)?, name)?.clone();
+    let (visibility, tracks) = open_playlist(engine, &playlist.id)?;
+    let visibility = visibility.with_context(|| format!("{} is not yours, so it can't be changed", playlist.title))?;
+    Ok((playlist, visibility, tracks))
+}
+
+fn change(engine: &mut Engine, change: Change) -> Result<()> {
+    engine.ask(Command::Change(change)).map(drop)
+}
+
+pub fn like(on: bool, song: Option<&str>) -> Result<()> {
+    let mut engine = started()?;
+    let song = the_song(&mut engine, song)?;
+    change(&mut engine, Change::Like { song: song.id.clone(), on })?;
+    println!(
+        "{} {}",
+        describe(&song),
+        if on { "is in your Liked Music now." } else { "is no longer in your Liked Music." }
+    );
+    Ok(())
+}
+
+pub fn add(playlist: &str, song: Option<&str>) -> Result<()> {
+    let mut engine = started()?;
+    let song = the_song(&mut engine, song)?;
+    let Reply::Choices(choices) = engine.ask(Command::Choices(song.id.clone()))? else {
+        bail!("the engine gave an unexpected answer")
+    };
+    let Playlist { id, title, .. } = the_playlist(choices.iter().map(|choice| &choice.playlist), playlist)?;
+    let is_there = choices.iter().any(|choice| choice.playlist.id == *id && choice.has_song);
+    ensure!(!is_there, "{} is already in {title}", describe(&song));
+    change(&mut engine, Change::Add { playlist: id.clone(), song: song.id.clone() })?;
+    println!("{} is in {title} now.", describe(&song));
+    Ok(())
+}
+
+pub fn remove(playlist: &str, song: Option<&str>) -> Result<()> {
+    let mut engine = started()?;
+    let playing = if song.is_none() { Some(the_song(&mut engine, None)?) } else { None };
+    let (playlist, _, tracks) = own_playlist(&mut engine, playlist)?;
+    let title = playlist.title;
+    let wanted = song.unwrap_or_default().to_lowercase();
+    let is_wanted = |track: &&Track| match &playing {
+        Some(playing) => track.id == playing.id,
+        None => describe(track).to_lowercase().contains(&wanted),
+    };
+    let mut found: Vec<_> = tracks.iter().filter(is_wanted).collect();
+    let is_named = |track: &&Track| [track.title.clone(), describe(track)].iter().any(|n| n.to_lowercase() == wanted);
+    if found.iter().any(is_named) {
+        found.retain(is_named);
+    }
+    let Some(song) = found.first() else {
+        bail!("{} is not in {title}", playing.as_ref().map_or_else(|| format!("\"{wanted}\""), describe))
+    };
+    if found.iter().any(|other| other.id != song.id) {
+        let mut songs: Vec<_> = found.iter().map(|song| describe(song)).collect();
+        songs.dedup();
+        bail!("\"{wanted}\" fits several songs in {title}:\n  {}", songs.join("\n  "))
+    }
+    for Track { id, entry, .. } in &found {
+        let (playlist, song, entry) = (playlist.id.clone(), id.clone(), entry.clone());
+        change(&mut engine, Change::Remove { playlist, song, entry })?;
+    }
+    println!("{} is out of {title}.", describe(song));
+    Ok(())
+}
+
+pub fn show_playlist(name: &str) -> Result<()> {
+    let mut engine = started()?;
+    let playlists = playlists_of(&mut engine)?;
+    let playlist =
+        find_playlist(&playlists, name).with_context(|| format!("you have no playlist called \"{name}\""))?;
+    let (visibility, tracks) = open_playlist(&mut engine, &playlist.id)?;
+    let audience = match visibility {
+        Some(Visibility::Private) => "  ·  only you can see it",
+        Some(Visibility::Unlisted) => "  ·  everyone who has the link can see it",
+        Some(Visibility::Public) => "  ·  everyone can see it",
+        None => "",
+    };
+    println!("{}{audience}", playlist.title);
+    print_tracks(&tracks, None);
+    Ok(())
+}
+
+pub fn create_playlist(title: &str) -> Result<()> {
+    change(&mut started()?, Change::Create { title: title.into(), song: None })?;
+    println!("{title} is ready. Only you can see it.");
+    Ok(())
+}
+
+pub fn rename_playlist(name: &str, title: &str) -> Result<()> {
+    let mut engine = started()?;
+    let (playlist, ..) = own_playlist(&mut engine, name)?;
+    change(&mut engine, Change::Rename { playlist: playlist.id, title: title.into() })?;
+    println!("{} is called {title} now.", playlist.title);
+    Ok(())
+}
+
+pub fn show_playlist_to(name: &str, visibility: Visibility) -> Result<()> {
+    let mut engine = started()?;
+    let (playlist, before, _) = own_playlist(&mut engine, name)?;
+    if visibility != before {
+        change(&mut engine, Change::ShowTo { playlist: playlist.id, visibility })?;
+    }
+    let who = match visibility {
+        Visibility::Private => "Only you",
+        Visibility::Unlisted => "Everyone who has the link",
+        Visibility::Public => "Everyone",
+    };
+    println!("{who} can see {}.", playlist.title);
+    Ok(())
+}
+
+pub fn delete_playlist(name: &str, is_sure: bool) -> Result<()> {
+    let mut engine = started()?;
+    let (Playlist { id, title, .. }, _, tracks) = own_playlist(&mut engine, name)?;
+    if !is_sure {
+        let count = tracks.len();
+        ensure!(stdin().is_terminal(), "nobody is here to confirm this. Add --yes to go ahead");
+        print!(
+            "Delete {title} with {count} {}? This can't be undone. [y/N] ",
+            if count == 1 { "song" } else { "songs" }
+        );
+        stdout().flush()?;
+        let mut answer = String::new();
+        stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            println!("Nothing has changed.");
+            return Ok(());
+        }
+    }
+    change(&mut engine, Change::Delete { playlist: id })?;
+    println!("{title} is deleted.");
+    Ok(())
+}
+
 pub fn seek(target: Seek) -> Result<()> {
     send(match target {
         Seek::To(seconds) => Command::SeekTo(seconds),
@@ -209,13 +391,7 @@ pub fn status(as_json: bool) -> Result<()> {
     match &player.track {
         None => println!("Nothing is playing."),
         Some(track) => {
-            let state = match (player.ad, player.playing) {
-                (true, true) => "Advert before",
-                (true, false) => "Paused advert before",
-                (false, true) => "Playing",
-                (false, false) => "Paused",
-            };
-            println!("{state}: {}", describe(track));
+            println!("{}: {}", if player.playing { "Playing" } else { "Paused" }, describe(track));
             let repeat = match player.repeat {
                 Some(Repeat::All) => ", repeat all",
                 Some(Repeat::One) => ", repeat one",
@@ -231,35 +407,50 @@ pub fn status(as_json: bool) -> Result<()> {
             Session::SignedOut => "Not signed in.",
             Session::SignedIn { premium: true } => "Signed in, with YouTube Music Premium.",
             Session::SignedIn { premium: false } => "Signed in.",
-            Session::WindowOpen => "The browser window is open.",
-            Session::NeedsAttention => "Google is asking something. Run `ytm window` to answer it.",
+            Session::WindowOpen => "The sign-in window is open.",
             Session::Offline => "YouTube Music can't be reached.",
         }
     );
     Ok(())
 }
 
-pub fn login() -> Result<()> {
+const HOW_TO_PASTE: &str = "\
+Your own browser can sign in for ytmcli:
+
+  1  Open a private window and sign in at https://music.youtube.com
+  2  Open the developer tools there, and their Network tab. Filter for \"browse\"
+  3  Click on Explore. Then right-click the new line and choose Copy > Copy as cURL
+  4  Close the window without signing out, or Google ends this sign-in soon
+
+Paste it here. For your safety, it stays invisible.";
+
+/// Signs in, either in the engine's window or with what the user has copied.
+pub fn login(paste: bool) -> Result<()> {
     let mut engine = started()?;
     if matches!(engine.wait_until_loaded()?, Session::SignedIn { .. }) {
         println!("You are already signed in.");
         return Ok(());
     }
-    if HAS_KEYCHAIN && stdin().is_terminal() && stdout().is_terminal() && choose_place()? {
+    if keychain::EXISTS && stdin().is_terminal() && stdout().is_terminal() && choose_place()? {
         drop(engine);
         engine::forget()?;
         engine = started()?;
         engine.wait_until_loaded()?;
     }
+    if paste {
+        let text = pasted(HOW_TO_PASTE)?;
+        engine.ask(Command::SignInWith(text))?;
+        println!("You are signed in.");
+        return Ok(());
+    }
     engine.ask(Command::SignIn)?;
-    println!("Sign in inside the browser window. It closes by itself when you are done.");
+    println!("Sign in inside the window that has opened. It closes by itself when you are done.");
     engine.wait_forever()?;
-    let mut has_opened = false;
     loop {
         match engine.next()? {
-            EngineMessage::Session(Session::WindowOpen) => has_opened = true,
             EngineMessage::Session(Session::SignedIn { .. }) => break println!("You are signed in."),
-            EngineMessage::Session(Session::SignedOut | Session::NeedsAttention) if has_opened => {
+            // This is only news once the window has closed.
+            EngineMessage::Session(Session::SignedOut) => {
                 bail!("you are not signed in. The window was closed too early")
             }
             EngineMessage::Session(Session::Offline) => bail!("YouTube Music can't be reached"),
@@ -297,7 +488,7 @@ fn choose_place() -> Result<bool> {
 
 /// Forgets the Google account, whatever state YouTube Music is in.
 pub fn logout() -> Result<()> {
-    if paths::browser()?.exists() {
+    if paths::session()?.exists() || browser::was_here() {
         engine::forget()?;
         println!("You are signed out.");
     } else {
@@ -306,8 +497,10 @@ pub fn logout() -> Result<()> {
     Ok(())
 }
 
+/// Opens YouTube Music itself, in the user's own browser.
 pub fn window() -> Result<()> {
-    started()?.ask(Command::ShowWindow).map(drop)
+    ensure!(web::show(web::MUSIC), "no browser has opened. The address is {}", web::MUSIC);
+    Ok(())
 }
 
 pub fn quit() -> Result<()> {
@@ -361,6 +554,19 @@ mod tests {
         assert_eq!(parse_volume("+5"), Ok(Volume::By(5)));
         assert_eq!(parse_volume("-5"), Ok(Volume::By(-5)));
         assert!(parse_volume("101").is_err() && parse_volume("loud").is_err());
+    }
+
+    #[test]
+    fn a_change_needs_a_clear_name() {
+        let list = |title: &str| Playlist { id: title.into(), title: title.into(), detail: String::new() };
+        let playlists = [list("Late Night Drive"), list("Driving"), list("Drive"), list("Twins"), list("Twins")];
+        let found =
+            |name| the_playlist(&playlists, name).map(|list| list.title.as_str()).map_err(|error| error.to_string());
+        assert_eq!(found("drive"), Ok("Drive"));
+        assert_eq!(found("late"), Ok("Late Night Drive"));
+        assert_eq!(found("driv").unwrap_err(), "\"driv\" fits several playlists: Late Night Drive, Driving, Drive");
+        assert!(found("twins").unwrap_err().contains("several playlists called"));
+        assert_eq!(found("jazz").unwrap_err(), "you have no playlist called \"jazz\"");
     }
 
     #[test]

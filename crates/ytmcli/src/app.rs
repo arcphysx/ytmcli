@@ -1,20 +1,26 @@
 //! What the full-screen player knows and how it reacts. Nothing here touches
 //! the terminal, the engine or the internet, so all of it can be tested directly.
 
+mod playlists;
+
 use crate::{
-    engine::HAS_KEYCHAIN,
     input::Input,
+    keychain,
     lyrics::{self, Song, Words},
     motion::Motion,
     settings::{Settings, Updates},
     songbook::{Search, Songbook},
+    web,
 };
+use playlists::{Desk, Undo, Wish};
 use ratatui::{
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Position, Rect},
 };
 use std::time::{Duration, Instant, SystemTime};
-use ytmcli_protocol::{Command, EngineMessage, Player, Playlist, Queue, Reply, Response, Session, Track, clean_text};
+use ytmcli_protocol::{
+    Command, EngineMessage, Player, Playlist, Queue, Reply, Response, Session, Track, Visibility, clean_text,
+};
 
 const SEEK_STEP: f64 = 10.0;
 const VOLUME_STEP: i16 = 5;
@@ -30,7 +36,6 @@ const OPENING: Duration = Duration::from_millis(2900);
 const CLOSING: Duration = Duration::from_millis(1000);
 /// The same for those who are in a hurry.
 const SKIPPING: Duration = Duration::from_millis(500);
-pub const PROJECT: &str = env!("CARGO_PKG_REPOSITORY");
 const UPDATE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long "Later" lasts, in seconds.
 const LATER: u64 = 24 * 60 * 60;
@@ -76,6 +81,29 @@ pub enum Action {
     Activate,
     PlayAll,
     Back,
+    /// Likes the selected song or the one that is playing, or takes that back.
+    Like {
+        playing: bool,
+    },
+    /// Asks which playlist this song goes into.
+    AddToPlaylist {
+        playing: bool,
+    },
+    /// Chooses the playlist with this number.
+    PutInto(usize),
+    NewPlaylist,
+    /// Shows what can be changed about a playlist.
+    EditPlaylist,
+    Rename,
+    SaveName,
+    ShowTo(Visibility),
+    /// Takes a song out of a playlist, or a playlist out of the library.
+    TakeOut,
+    AskDelete,
+    Delete,
+    MoveSong(isize),
+    /// Undoes the last [`Action::TakeOut`] of a song.
+    PutBack,
     SignIn,
     /// Asks where the sign-in is kept.
     AskKeychain,
@@ -85,7 +113,8 @@ pub enum Action {
     /// Asks before signing out.
     AskSignOut,
     SignOut,
-    OpenWindow,
+    /// Shows a page in the user's own browser.
+    ShowPage(&'static str),
     Help,
     Settings,
     NextUpdates,
@@ -96,8 +125,6 @@ pub enum Action {
     Install,
     Later,
     AlwaysInstall,
-    /// Shows where ytmcli comes from, in the user's own browser.
-    OpenProject,
     Close,
     /// Stops the music and leaves.
     Quit,
@@ -131,6 +158,13 @@ pub enum Overlay {
     },
     Settings,
     Update,
+    /// Where to put a song.
+    AddTo,
+    /// The name of a new playlist, or a new name.
+    Name,
+    /// What can be changed about a playlist.
+    Playlist,
+    Delete,
 }
 
 /// What is known about a newer version.
@@ -156,7 +190,7 @@ pub enum Job {
     Install(String),
     /// Replaces the engine by one that knows nothing, not even an account.
     StartOver,
-    OpenProject,
+    ShowPage(&'static str),
 }
 
 /// What came out of a [`Job`].
@@ -171,8 +205,8 @@ pub enum News {
     Downloaded(u8),
     Installed(Result<String, String>),
     NotSaved(String),
-    /// Nothing can show the project's page.
-    NotOpened,
+    /// Nothing can show this page.
+    NotShown(&'static str),
 }
 
 /// A scrollable list with one selected row.
@@ -210,6 +244,8 @@ impl<T> List<T> {
 pub struct OpenPlaylist {
     pub id: String,
     pub title: String,
+    /// `None` unless it is the user's own.
+    pub visibility: Option<Visibility>,
     pub tracks: List<Track>,
 }
 
@@ -219,6 +255,12 @@ enum Purpose {
     Search,
     Playlists,
     OpenPlaylist(String),
+    /// Shows a playlist again after a change.
+    Reload(String),
+    /// Finds out whose playlist it is, for a dialog about it.
+    LookAt(Overlay),
+    Choices,
+    Change(Box<Wish>),
     Start,
     /// The words of the song with this ID.
     Lyrics(String),
@@ -255,6 +297,9 @@ pub struct App {
     pub session: Session,
     loading_since: Instant,
     is_signing_out: bool,
+    /// Whether this version has just taken the place of one with a browser inside,
+    /// whose sign-in it can't use.
+    pub had_browser: bool,
     /// Opens the sign-in window as soon as YouTube Music has loaded.
     signs_in: bool,
     /// Whether this system has a keychain to choose.
@@ -271,6 +316,10 @@ pub struct App {
     pub queue: List<Track>,
     pub playlists: Option<List<Playlist>>,
     pub open: Option<OpenPlaylist>,
+    pub desk: Desk,
+    undo: Option<Undo>,
+    /// Entries that YouTube Music still has in another place.
+    unsaved: Vec<String>,
     pub songbook: Songbook,
 
     pub settings: Settings,
@@ -317,7 +366,8 @@ impl App {
             loading_since: now,
             is_signing_out: false,
             signs_in: false,
-            has_keychain: HAS_KEYCHAIN,
+            has_keychain: keychain::EXISTS,
+            had_browser: false,
             player: Player::default(),
             player_since: now,
             current: None,
@@ -328,6 +378,9 @@ impl App {
             queue: List::default(),
             playlists: None,
             open: None,
+            desk: Desk::default(),
+            undo: None,
+            unsaved: Vec::new(),
             songbook: Songbook::default(),
             settings,
             motion: Motion::new(now),
@@ -359,8 +412,8 @@ impl App {
     pub fn advance(&mut self, now: Instant) {
         self.now = now;
         self.advance_opening();
-        self.motion.advance(now, self.player.playing && !self.player.ad, self.progress());
-        self.songbook.follow(if self.player.ad { -1.0 } else { self.position() });
+        self.motion.advance(now, self.player.playing, self.progress());
+        self.songbook.follow(self.position());
         if self.next_check.is_some_and(|at| at <= now) && self.settings.updates != Updates::Off {
             self.next_check = Some(now + UPDATE_CHECK);
             if self.update == Update::None {
@@ -371,6 +424,10 @@ impl App {
         let is_stuck = self.session == Session::Loading && now.duration_since(self.loading_since) > SLOW_LOAD;
         if is_stuck && self.has_keychain && self.settings.keychain && self.notice().is_none() {
             self.tell("macOS may be asking for your password. Choose Always Allow to go on.");
+        }
+        if self.had_browser && self.session == Session::SignedOut && self.opening.is_none() {
+            self.had_browser = false;
+            self.tell("ytmcli works without a browser now. Press i to sign in once more.");
         }
         let is_calm = !self.editing || self.last_key.is_none_or(|key| now.duration_since(key) > CALM);
         if self.asks_for_update && self.overlay.is_none() && self.opening.is_none() && is_calm {
@@ -478,6 +535,7 @@ impl App {
         (self.queue, self.current) = (List::default(), None);
         (self.results, self.searched) = (List::default(), None);
         (self.playlists, self.open) = (None, None);
+        self.clear_desk();
         self.input.clear();
         self.songbook.turn_to("");
         self.motion.load("");
@@ -514,7 +572,7 @@ impl App {
             }
             EngineMessage::Levels(levels) => {
                 self.motion.hear(&levels);
-                if self.player.playing && !self.player.ad {
+                if self.player.playing {
                     self.songbook.hear(self.position(), &levels);
                 }
             }
@@ -522,13 +580,20 @@ impl App {
                 let Some(at) = self.pending.iter().position(|(pending, _)| *pending == id) else { return };
                 let (_, purpose) = self.pending.remove(at);
                 // A newer request of the same kind makes this answer obsolete.
-                if purpose != Purpose::Other && self.pending.iter().any(|(_, newer)| newer.is_same_kind(&purpose)) {
+                if purpose.is_question() && self.pending.iter().any(|(_, newer)| newer.is_same_kind(&purpose)) {
                     return;
                 }
                 match (result, purpose) {
                     (Ok(reply), purpose) => self.answer(purpose, reply),
                     (Err(_), Purpose::Lyrics(song)) => self.show_lyrics(&song, Vec::new()),
-                    (Err(reason), _) => self.warn(clean_text(&reason)),
+                    (Err(reason), purpose) => {
+                        self.warn(clean_text(&reason));
+                        match purpose {
+                            Purpose::Change(wish) => self.did_not_come_true(&wish),
+                            Purpose::Choices if self.overlay == Some(Overlay::AddTo) => self.overlay = None,
+                            _ => {}
+                        }
+                    }
                 }
             }
         }
@@ -542,6 +607,7 @@ impl App {
         if session != before && matches!(session, Session::SignedIn { .. } | Session::SignedOut) {
             self.playlists = None;
             self.open = None;
+            self.clear_desk();
             if self.overlay == Some(Overlay::SignOut) {
                 self.overlay = None;
             }
@@ -559,9 +625,21 @@ impl App {
                 self.searched = Some(title);
             }
             (Purpose::Playlists, Reply::Playlists(playlists)) => self.playlists = Some(List::new(playlists)),
-            (Purpose::OpenPlaylist(id), Reply::Tracks { title, tracks }) => {
-                self.open = Some(OpenPlaylist { id, title, tracks: List::new(tracks) });
+            (Purpose::OpenPlaylist(id), Reply::Playlist { title, visibility, tracks }) => {
+                self.open = Some(OpenPlaylist { id, title, visibility, tracks: List::new(tracks) });
             }
+            (Purpose::Reload(id), Reply::Playlist { title, visibility, tracks }) => {
+                if let Some(open) = self.open.as_mut().filter(|open| open.id == id) {
+                    (open.title, open.visibility, open.tracks.items) = (title, visibility, tracks);
+                    open.tracks.step(0, self.list_height);
+                }
+                return;
+            }
+            (Purpose::LookAt(overlay), Reply::Playlist { visibility, .. }) => {
+                return self.looked_at(overlay, visibility);
+            }
+            (Purpose::Choices, Reply::Choices(choices)) => return self.choices_came(choices),
+            (Purpose::Change(wish), reply) => return self.came_true(*wish, reply),
             (Purpose::Lyrics(song), Reply::Lyrics(lyrics)) => {
                 return self.show_lyrics(&song, vec![Words::plain(&lyrics)]);
             }
@@ -572,8 +650,7 @@ impl App {
 
     /// Playlists take a moment to load, so this waits until someone looks.
     fn load_playlists(&mut self) {
-        let is_signed_in = matches!(self.session, Session::SignedIn { .. });
-        let wanted = self.tab == Tab::Playlists && self.playlists.is_none() && is_signed_in;
+        let wanted = self.tab == Tab::Playlists && self.playlists.is_none() && self.is_signed_in();
         if wanted && !self.is_pending(&Purpose::Playlists) {
             self.send(Command::Playlists, Purpose::Playlists);
         }
@@ -585,7 +662,7 @@ impl App {
             return self.songbook.turn_to("");
         };
         self.songbook.turn_to(&track.id);
-        if self.tab != Tab::Lyrics || self.player.ad {
+        if self.tab != Tab::Lyrics {
             return;
         }
         let length = match self.player.duration {
@@ -616,9 +693,10 @@ impl App {
         let named = |purpose: &Purpose| match purpose {
             Purpose::Search => Some("Searching"),
             Purpose::Playlists => Some("Loading your playlists"),
-            Purpose::OpenPlaylist(_) => Some("Opening the playlist"),
+            Purpose::OpenPlaylist(_) | Purpose::LookAt(_) => Some("Opening the playlist"),
+            Purpose::Change(wish) => wish.label(),
             Purpose::Start => Some("Starting the music"),
-            Purpose::Lyrics(_) | Purpose::Other => None,
+            Purpose::Lyrics(_) | Purpose::Reload(_) | Purpose::Choices | Purpose::Other => None,
         };
         self.pending.iter().rev().find_map(|(_, purpose)| named(purpose))
     }
@@ -679,7 +757,7 @@ impl App {
                 }
                 self.warn(format!("Your settings can't be saved: {reason}"));
             }
-            News::NotOpened => self.warn(format!("No browser has opened. The address is {PROJECT}")),
+            News::NotShown(address) => self.warn(format!("No browser has opened. The address is {address}")),
         }
     }
 
@@ -717,6 +795,7 @@ impl App {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
             Event::Mouse(mouse) => self.mouse(mouse),
+            Event::Paste(text) if self.overlay == Some(Overlay::Name) => self.desk.name.insert(&clean_text(&text)),
             Event::Paste(text) if self.editing => self.input.insert(&clean_text(&text)),
             _ => {}
         }
@@ -744,7 +823,7 @@ impl App {
             _ => {}
         }
         if let Some(overlay) = self.overlay {
-            return self.overlay_key(overlay, key.code);
+            return self.overlay_key(overlay, key.code, control);
         }
         if self.editing && self.edit(key.code, control) {
             return;
@@ -752,8 +831,20 @@ impl App {
         if control || key.modifiers.contains(KeyModifiers::ALT) {
             return;
         }
-        let page = self.list_height.max(2) as isize - 1;
+        let is_shifted = key.modifiers.contains(KeyModifiers::SHIFT);
         self.act(match key.code {
+            KeyCode::Up if is_shifted => Action::MoveSong(-1),
+            KeyCode::Down if is_shifted => Action::MoveSong(1),
+            KeyCode::Char('K') => Action::MoveSong(-1),
+            KeyCode::Char('J') => Action::MoveSong(1),
+            KeyCode::Char('v') => Action::Like { playing: false },
+            KeyCode::Char('V') => Action::Like { playing: true },
+            KeyCode::Char('a') => Action::AddToPlaylist { playing: false },
+            KeyCode::Char('A') => Action::AddToPlaylist { playing: true },
+            KeyCode::Char('c') => Action::NewPlaylist,
+            KeyCode::Char('e') => Action::EditPlaylist,
+            KeyCode::Char('x') | KeyCode::Delete => Action::TakeOut,
+            KeyCode::Char('z') => Action::PutBack,
             KeyCode::Char(' ') => Action::Toggle,
             KeyCode::Char('n') => Action::Next,
             KeyCode::Char('b') => Action::Previous,
@@ -770,24 +861,21 @@ impl App {
             KeyCode::Char('4') | KeyCode::F(4) => Action::Show(Tab::Lyrics),
             KeyCode::Tab => Action::Show(self.tab.step(1)),
             KeyCode::BackTab => Action::Show(self.tab.step(Tab::ALL.len() - 1)),
-            KeyCode::Up | KeyCode::Char('k') => Action::Move(-1),
-            KeyCode::Down | KeyCode::Char('j') => Action::Move(1),
-            KeyCode::PageUp => Action::Move(-page),
-            KeyCode::PageDown => Action::Move(page),
-            KeyCode::Home | KeyCode::Char('g') => Action::Move(isize::MIN),
-            KeyCode::End | KeyCode::Char('G') => Action::Move(isize::MAX),
             KeyCode::Enter => Action::Activate,
             KeyCode::Char('p') => Action::PlayAll,
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('f') => Action::Back,
             KeyCode::Char('i') => Action::SignIn,
             KeyCode::Char('o') => Action::AskSignOut,
-            KeyCode::Char('w') => Action::OpenWindow,
+            KeyCode::Char('w') => Action::ShowPage(web::MUSIC),
             KeyCode::Char('u') => Action::Update,
             KeyCode::Char(',') => Action::Settings,
             KeyCode::Char('?') => Action::Help,
             KeyCode::Char('q') => Action::Quit,
             KeyCode::Char('d') => Action::Detach,
-            _ => return,
+            code => match self.step_of(code) {
+                Some(by) => Action::Move(by),
+                None => return,
+            },
         });
     }
 
@@ -803,6 +891,17 @@ impl App {
             (Overlay::Settings, _) => &[Action::NextUpdates, Action::Opening],
             (Overlay::Update, Update::Installing { .. }) => &[Action::Close],
             (Overlay::Update, _) => &[Action::Install, Action::Later, Action::AlwaysInstall],
+            (Overlay::AddTo, _) => &[Action::NewPlaylist, Action::Close],
+            (Overlay::Name, _) => &[Action::SaveName, Action::Close],
+            (Overlay::Playlist, _) => &[
+                Action::ShowTo(Visibility::Private),
+                Action::ShowTo(Visibility::Unlisted),
+                Action::ShowTo(Visibility::Public),
+                Action::Rename,
+                Action::AskDelete,
+                Action::Close,
+            ],
+            (Overlay::Delete, _) => &[Action::Delete, Action::Close],
         }
     }
 
@@ -812,7 +911,11 @@ impl App {
         self.focus = 0;
     }
 
-    fn overlay_key(&mut self, overlay: Overlay, code: KeyCode) {
+    fn overlay_key(&mut self, overlay: Overlay, code: KeyCode, control: bool) {
+        // A name can have every letter in it.
+        if overlay == Overlay::Name && self.desk.name.edit(code, control) {
+            return;
+        }
         if overlay == Overlay::Update && self.now.duration_since(self.overlay_since) < DIALOG_GUARD {
             return;
         }
@@ -820,6 +923,22 @@ impl App {
         let step = |by: usize| (self.focus + by) % choices.len().max(1);
         match (overlay, code) {
             (Overlay::Help, _) => self.act(Action::Close),
+            (Overlay::AddTo, KeyCode::Enter)
+                if self.desk.choices.as_ref().is_some_and(|list| list.items.is_empty()) =>
+            {
+                self.act(Action::NewPlaylist);
+            }
+            (Overlay::AddTo, KeyCode::Enter) => {
+                self.act(Action::PutInto(self.desk.choices.as_ref().map_or(0, |list| list.selected)));
+            }
+            (Overlay::AddTo, KeyCode::Char('c')) => self.act(Action::NewPlaylist),
+            (Overlay::AddTo, _) if let Some(by) = self.step_of(code) => self.act(Action::Move(by)),
+            (Overlay::Playlist, KeyCode::Char('1')) => self.act(Action::ShowTo(Visibility::Private)),
+            (Overlay::Playlist, KeyCode::Char('2')) => self.act(Action::ShowTo(Visibility::Unlisted)),
+            (Overlay::Playlist, KeyCode::Char('3')) => self.act(Action::ShowTo(Visibility::Public)),
+            (Overlay::Playlist, KeyCode::Char('n')) => self.act(Action::Rename),
+            (Overlay::Playlist, KeyCode::Char('x')) => self.act(Action::AskDelete),
+            (Overlay::Delete, KeyCode::Char('y')) => self.act(Action::Delete),
             (_, KeyCode::Right | KeyCode::Down | KeyCode::Tab) => self.focus = step(1),
             (_, KeyCode::Left | KeyCode::Up | KeyCode::BackTab) => self.focus = step(choices.len().max(1) - 1),
             // Space usually plays, so it must not confirm anything important.
@@ -844,21 +963,25 @@ impl App {
         }
     }
 
+    /// How far a key moves in a list.
+    fn step_of(&self, code: KeyCode) -> Option<isize> {
+        let page = self.list_height.max(2) as isize - 1;
+        Some(match code {
+            KeyCode::Up | KeyCode::Char('k') => -1,
+            KeyCode::Down | KeyCode::Char('j') => 1,
+            KeyCode::PageUp => -page,
+            KeyCode::PageDown => page,
+            KeyCode::Home | KeyCode::Char('g') => isize::MIN,
+            KeyCode::End | KeyCode::Char('G') => isize::MAX,
+            _ => return None,
+        })
+    }
+
     /// Handles a key for the search field. Returns false for keys that keep
     /// their usual meaning while typing.
     fn edit(&mut self, code: KeyCode, control: bool) -> bool {
         match code {
-            KeyCode::Char('u') if control => self.input.clear(),
-            KeyCode::Char('w') if control => self.input.delete_word(),
-            KeyCode::Char('a') if control => self.input.home(),
-            KeyCode::Char('e') if control => self.input.end(),
-            KeyCode::Char(character) if !control => self.input.insert(character.encode_utf8(&mut [0; 4])),
-            KeyCode::Backspace => self.input.backspace(),
-            KeyCode::Delete => self.input.delete(),
-            KeyCode::Left => self.input.left(),
-            KeyCode::Right => self.input.right(),
-            KeyCode::Home => self.input.home(),
-            KeyCode::End => self.input.end(),
+            _ if self.input.edit(code, control) => {}
             KeyCode::Enter => self.search(),
             KeyCode::Esc => self.editing = false,
             KeyCode::Up | KeyCode::Down => {
@@ -898,6 +1021,7 @@ impl App {
                 TargetKind::Button(action) => self.act(action),
                 TargetKind::Progress => self.act(Action::SeekTo((share(area) * self.player.duration).floor())),
                 TargetKind::Volume => self.act(Action::SetVolume((share(area) * 100.0).round() as u8)),
+                TargetKind::Row(row) if self.overlay == Some(Overlay::AddTo) => self.act(Action::PutInto(row)),
                 TargetKind::Row(row) => {
                     let again = self
                         .last_click
@@ -997,12 +1121,25 @@ impl App {
                 Tab::Lyrics => self.songbook.reading = None,
                 Tab::Search | Tab::Queue => {}
             },
-            Action::SignIn if matches!(self.session, Session::SignedIn { .. }) => {
+            Action::Like { .. }
+            | Action::AddToPlaylist { .. }
+            | Action::PutInto(_)
+            | Action::NewPlaylist
+            | Action::EditPlaylist
+            | Action::Rename
+            | Action::SaveName
+            | Action::ShowTo(_)
+            | Action::TakeOut
+            | Action::AskDelete
+            | Action::Delete
+            | Action::MoveSong(_)
+            | Action::PutBack => self.change_playlists(action),
+            Action::SignIn if self.is_signed_in() => {
                 self.tell("You are signed in. Press o to sign out.");
             }
             Action::SignIn if self.has_keychain && self.session == Session::SignedOut => self.ask_keychain(true),
             Action::SignIn => simple(self, Command::SignIn),
-            Action::AskKeychain => self.ask_keychain(matches!(self.session, Session::SignedIn { .. })),
+            Action::AskKeychain => self.ask_keychain(self.is_signed_in()),
             Action::KeepSignIn { in_keychain } => {
                 let sign_in = self.overlay.take() == Some(Overlay::Keychain { sign_in: true });
                 if in_keychain != self.settings.keychain {
@@ -1026,7 +1163,10 @@ impl App {
                 self.jobs.push(Job::StartOver);
                 self.tell("Signing out…");
             }
-            Action::OpenWindow => simple(self, Command::ShowWindow),
+            Action::ShowPage(address) => {
+                self.jobs.push(Job::ShowPage(address));
+                self.tell(format!("Opening {address} in your browser…"));
+            }
             Action::Help => self.open_overlay(Overlay::Help),
             Action::Settings => self.open_overlay(Overlay::Settings),
             Action::NextUpdates => {
@@ -1055,10 +1195,6 @@ impl App {
                     _ => Updates::Automatic,
                 };
                 self.jobs.push(Job::SaveSettings);
-            }
-            Action::OpenProject => {
-                self.jobs.push(Job::OpenProject);
-                self.tell("Opening ytmcli on GitHub in your browser…");
             }
             Action::Close => self.overlay = None,
             Action::Quit => self.exit = Some(Exit::Quit),
@@ -1154,6 +1290,9 @@ impl App {
     }
 
     fn with_list(&mut self, act: impl FnOnce(&mut dyn Movable)) {
+        if self.overlay == Some(Overlay::AddTo) {
+            return self.desk.choices.as_mut().map_or((), |choices| act(choices));
+        }
         match (self.tab, &mut self.open, &mut self.playlists) {
             (Tab::Search, ..) => act(&mut self.results),
             (Tab::Queue, ..) => act(&mut self.queue),
@@ -1166,6 +1305,11 @@ impl App {
 }
 
 impl Purpose {
+    /// Whether only the newest answer of this kind counts.
+    fn is_question(&self) -> bool {
+        !matches!(self, Self::Change(_) | Self::Other)
+    }
+
     fn is_same_kind(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
@@ -1208,28 +1352,22 @@ impl Movable for Songbook {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::lyrics::Line;
     use crate::{theme::THEMES, ui};
     use ratatui::{Terminal, backend::TestBackend};
     use ytmcli_protocol::Lyrics;
 
-    fn track(id: &str, title: &str) -> Track {
-        Track {
-            id: id.into(),
-            title: title.into(),
-            artist: "Artist".into(),
-            album: String::new(),
-            length: "3:00".into(),
-        }
+    pub fn track(id: &str, title: &str) -> Track {
+        Track { id: id.into(), title: title.into(), artist: "Artist".into(), length: "3:00".into(), ..Track::default() }
     }
 
-    fn songs(count: usize) -> Vec<Track> {
+    pub fn songs(count: usize) -> Vec<Track> {
         (0..count).map(|at| track(&format!("id{at}"), &format!("Song {at}"))).collect()
     }
 
-    fn playing() -> Player {
+    pub fn playing() -> Player {
         Player { track: Some(track("id0", "Song 0")), playing: true, duration: 180.0, volume: 50, ..Player::default() }
     }
 
@@ -1245,21 +1383,21 @@ mod tests {
     }
 
     /// An app together with the engine and terminal it believes to have.
-    struct Stage {
-        app: App,
+    pub struct Stage {
+        pub app: App,
         terminal: Terminal<TestBackend>,
-        last_id: u64,
+        pub last_id: u64,
     }
 
     impl Stage {
-        fn new(width: u16, height: u16) -> Self {
+        pub fn new(width: u16, height: u16) -> Self {
             let mut app = App::new(Instant::now(), Settings::default(), false);
             app.has_keychain = false;
             app.engine_message(EngineMessage::Session(Session::SignedOut));
             Self { app, terminal: Terminal::new(TestBackend::new(width, height)).unwrap(), last_id: 0 }
         }
 
-        fn sent(&mut self) -> Vec<Command> {
+        pub fn sent(&mut self) -> Vec<Command> {
             let mut sent = Vec::new();
             self.app
                 .flush(|command| {
@@ -1271,26 +1409,26 @@ mod tests {
             sent
         }
 
-        fn answer(&mut self, id: u64, result: Result<Reply, String>) {
+        pub fn answer(&mut self, id: u64, result: Result<Reply, String>) {
             self.app.engine_message(EngineMessage::Response(Response { id, result }));
         }
 
-        fn press(&mut self, code: KeyCode) -> Vec<Command> {
+        pub fn press(&mut self, code: KeyCode) -> Vec<Command> {
             self.app.terminal_event(Event::Key(code.into()));
             self.sent()
         }
 
-        fn typed(&mut self, text: &str) -> Vec<Command> {
+        pub fn typed(&mut self, text: &str) -> Vec<Command> {
             text.chars().flat_map(|character| self.press(KeyCode::Char(character))).collect()
         }
 
-        fn screen(&mut self) -> String {
+        pub fn screen(&mut self) -> String {
             self.terminal.draw(|frame| ui::draw(frame, &mut self.app, &THEMES[0])).unwrap();
             self.terminal.backend().to_string()
         }
 
         /// Clicks the first place where the screen shows this text.
-        fn click(&mut self, text: &str) -> Vec<Command> {
+        pub fn click(&mut self, text: &str) -> Vec<Command> {
             self.screen();
             let buffer = self.terminal.backend().buffer().clone();
             let rows = buffer.content.chunks(buffer.area.width.into());
@@ -1311,11 +1449,11 @@ mod tests {
             self.app.advance(self.app.now + time);
         }
 
-        fn sign_in(&mut self, premium: bool) {
+        pub fn sign_in(&mut self, premium: bool) {
             self.app.engine_message(EngineMessage::Session(Session::SignedIn { premium }));
         }
 
-        fn with_results(count: usize) -> Self {
+        pub fn with_results(count: usize) -> Self {
             let mut stage = Self::new(100, 30);
             stage.typed("x");
             stage.press(KeyCode::Enter);
@@ -1434,7 +1572,7 @@ mod tests {
         stage.answer(1, Ok(Reply::Playlists(vec![playlist])));
         assert_eq!(stage.typed("p"), [Command::PlayPlaylist("PL1".into())]);
         assert_eq!(stage.press(KeyCode::Enter), [Command::OpenPlaylist("PL1".into())]);
-        stage.answer(3, Ok(Reply::Tracks { title: "Road trip".into(), tracks: songs(2) }));
+        stage.answer(3, Ok(Reply::Playlist { title: "Road trip".into(), visibility: None, tracks: songs(2) }));
         assert!(stage.screen().contains("Song 1"));
         assert_eq!(
             stage.press(KeyCode::Enter),
@@ -1473,13 +1611,9 @@ mod tests {
     fn every_window_size_can_be_drawn() {
         for (width, height) in [(1, 1), (39, 11), (40, 12), (41, 13), (60, 16), (83, 24), (84, 24), (84, 23), (200, 60)]
         {
-            for session in [
-                Session::Loading,
-                Session::SignedOut,
-                Session::SignedIn { premium: true },
-                Session::NeedsAttention,
-                Session::WindowOpen,
-            ] {
+            for session in
+                [Session::Loading, Session::SignedOut, Session::SignedIn { premium: true }, Session::WindowOpen]
+            {
                 let mut stage = Stage::new(width, height);
                 stage.app.engine_message(EngineMessage::Session(session));
                 let long = "とても長い曲名 ".repeat(20);
@@ -1540,8 +1674,8 @@ mod tests {
     }
 
     #[test]
-    fn signing_out_works_whatever_the_page_is_doing() {
-        for session in [Session::Offline, Session::Loading, Session::NeedsAttention, Session::WindowOpen] {
+    fn signing_out_works_in_every_state() {
+        for session in [Session::Offline, Session::Loading, Session::WindowOpen] {
             let mut stage = Stage::with_results(1);
             stage.app.engine_message(EngineMessage::Session(session));
             stage.typed("oy");
@@ -1554,14 +1688,14 @@ mod tests {
         let mut stage = Stage::new(100, 32);
         for place in ["by Arcphysx ─", "made by Arcphysx"] {
             assert_eq!(stage.click(place), []);
-            assert_eq!(std::mem::take(&mut stage.app.jobs), [Job::OpenProject], "{place}");
+            assert_eq!(std::mem::take(&mut stage.app.jobs), [Job::ShowPage(web::PROJECT)], "{place}");
         }
-        assert!(stage.screen().contains("Opening ytmcli on GitHub"));
-        stage.app.news(News::NotOpened);
-        assert!(stage.screen().contains("https://github.com/arcphysx/ytmcli"));
+        assert!(stage.screen().contains("Opening https://github.com/arcphysx/ytmcli in"));
+        stage.app.news(News::NotShown(web::PROJECT));
+        assert!(stage.screen().contains("The address is https://github.com/arcphysx/ytmcli"));
         stage.app.act(Action::Help);
         stage.click("made by Arcphysx. Not");
-        assert_eq!((stage.app.overlay, &stage.app.jobs[..]), (Some(Overlay::Help), &[Job::OpenProject][..]));
+        assert_eq!((stage.app.overlay, &stage.app.jobs[..]), (Some(Overlay::Help), &[Job::ShowPage(web::PROJECT)][..]));
     }
 
     #[test]
@@ -1847,6 +1981,21 @@ mod tests {
     }
 
     #[test]
+    fn whoever_comes_from_an_old_version_learns_why_they_are_a_guest() {
+        const HINT: &str = "Press i to sign in once more.";
+        let mut stage = Stage::new(100, 30);
+        stage.app.had_browser = true;
+        stage.app.engine_message(EngineMessage::Session(Session::Loading));
+        stage.wait(Duration::from_secs(1));
+        assert!(!stage.screen().contains(HINT));
+        stage.app.engine_message(EngineMessage::Session(Session::SignedOut));
+        stage.wait(Duration::from_secs(1));
+        assert!(stage.screen().contains(HINT));
+        stage.wait(NOTICE_TIME);
+        assert!(!stage.screen().contains(HINT));
+    }
+
+    #[test]
     fn a_hint_explains_why_macos_asks_for_a_password() {
         let mut stage = Stage::new(100, 30);
         (stage.app.has_keychain, stage.app.settings.keychain) = (true, true);
@@ -1906,7 +2055,8 @@ mod tests {
         // The credit is a link. Everywhere else, a click skips.
         stage.click("Arcphysx");
         assert!(
-            stage.app.jobs == [Job::OpenProject] && stage.app.opening_progress().is_some_and(|(_, gone)| gone == 0.0)
+            stage.app.jobs == [Job::ShowPage(web::PROJECT)]
+                && stage.app.opening_progress().is_some_and(|(_, gone)| gone == 0.0)
         );
         assert!(stage.click_at(20, 9).is_empty());
         stage.wait(SKIPPING);

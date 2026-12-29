@@ -26,6 +26,7 @@ const ABOUT: &str = "\
 # password manager. Without it, installed copies can never be updated again, and
 # whoever has it can give them any update.
 ";
+/// The ones called chromium are nearly empty: `package.rs` says why.
 const ARCHIVES: [&str; 9] = [
     "chromium-linux-arm64.tar.xz",
     "chromium-linux-x64.tar.xz",

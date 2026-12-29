@@ -1,6 +1,6 @@
 //! Finds, starts and talks to the engine, which plays the music in the background.
 
-use crate::settings::Settings;
+use crate::{browser, keychain, settings::Settings, update::Installation};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     collections::VecDeque,
@@ -20,14 +20,12 @@ use ytmcli_protocol::{
 
 /// The version of this program. The engine carries the same one.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
-/// Whether the system asks before a program may use another one's saved keys.
-pub const HAS_KEYCHAIN: bool = cfg!(target_os = "macos");
 const KEYCHAIN_HINT: &str = ". If macOS asks for your password, choose Always Allow";
-/// Lies in the browser's folder if the keychain protects the sign-in there.
+/// Lies next to the sign-in if the keychain protects it.
 const KEYCHAIN_MARK: &str = "in-keychain";
 const START_LIMIT: Duration = Duration::from_secs(20);
 const QUIT_LIMIT: Duration = Duration::from_secs(10);
-/// Longer than the page module takes to give up on anything.
+/// Longer than the engine takes to give up on anything.
 const ANSWER_LIMIT: Duration = Duration::from_secs(40);
 
 /// A connection to the running engine.
@@ -88,7 +86,7 @@ impl Messages {
             Ok(0) => Ok(None),
             Ok(_) => decode(&line).map(Some).map_err(|error| anyhow!("the engine sent something unknown: {error}")),
             Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                let hint = if HAS_KEYCHAIN && Settings::load().keychain { KEYCHAIN_HINT } else { "" };
+                let hint = if keychain::EXISTS && Settings::load().keychain { KEYCHAIN_HINT } else { "" };
                 bail!("YouTube Music did not answer{hint}")
             }
             Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Ok(None),
@@ -143,7 +141,7 @@ impl Engine {
                 if let Some(engine) = Self::connect(|_, _| true)? {
                     return Ok(engine);
                 }
-                bail!("the player engine stopped ({status}){}", last_log_line());
+                bail!("the player engine stopped ({status}){}{}", last_log_line(), hint_at_override());
             }
             thread::sleep(Duration::from_millis(50));
         }
@@ -183,27 +181,26 @@ impl Engine {
     }
 }
 
-/// Stops the engine and forgets everything in its browser, most of all the
-/// sign-in. Nothing in there needs to be readable for that, or even online.
+/// Stops the engine and forgets everything that it knew, most of all the sign-in.
+/// Nothing in there needs to be readable for that, and it works offline.
 pub fn forget() -> Result<()> {
     stop()?;
-    clear_browser()
+    clear()?;
+    browser::remove()
 }
 
-fn clear_browser() -> Result<()> {
-    for folder in [Some(paths::browser()?), paths::cache()?].into_iter().flatten() {
-        remove_folder(&folder).context("cannot remove the old sign-in")?;
-    }
+fn clear() -> Result<()> {
+    [paths::account()?, paths::cache()?].iter().try_for_each(|folder| remove_folder(folder))?;
     Ok(())
 }
 
-/// Makes sure that the browser's folder has the protection that the settings ask
-/// for. A sign-in from before that choice must not stay behind without it.
-fn protect_browser(in_keychain: bool) -> Result<()> {
-    let folder = paths::browser()?;
+/// Makes sure that the sign-in has the protection that the settings ask for. One
+/// from before that choice must not stay behind without it.
+fn protect_account(in_keychain: bool) -> Result<()> {
+    let folder = paths::account()?;
     let mark = folder.join(KEYCHAIN_MARK);
     if folder.exists() && mark.exists() != in_keychain {
-        clear_browser()?;
+        clear()?;
     }
     if in_keychain && !mark.exists() {
         fs::create_dir_all(&folder)?;
@@ -248,12 +245,16 @@ fn launch() -> Result<Child> {
     let program = program()?;
     paths::create_home().context("cannot create ytmcli's folder")?;
     let log = File::create(paths::log()?).context("cannot write the engine's log")?;
-    let in_keychain = HAS_KEYCHAIN && Settings::load().keychain;
-    protect_browser(in_keychain).context("cannot prepare the browser's folder")?;
+    browser::remove()?;
+    if let Some(installation) = Installation::find() {
+        // No engine is running, so nobody needs them any more.
+        installation.remove_older();
+    }
+    let in_keychain = keychain::EXISTS && Settings::load().keychain;
+    protect_account(in_keychain).context("cannot prepare the place for your sign-in")?;
     let mut command = std::process::Command::new(&program);
-    if HAS_KEYCHAIN && !in_keychain {
-        // Chromium's way to leave the keychain alone.
-        command.arg("--use-mock-keychain");
+    if !in_keychain {
+        command.arg("--no-keychain");
     }
     command
         .stdin(Stdio::null())
@@ -265,20 +266,31 @@ fn launch() -> Result<Child> {
         .with_context(|| format!("cannot start the player engine at {}", program.display()))
 }
 
-/// The engine sits next to this program. `YTMCLI_ENGINE` overrides it.
+fn chosen_program() -> Option<PathBuf> {
+    env::var_os("YTMCLI_ENGINE").filter(|value| !value.is_empty()).map(Into::into)
+}
+
+/// Whoever has forgotten that variable would look for the mistake elsewhere.
+fn hint_at_override() -> String {
+    let program = chosen_program();
+    program.map(|program| format!(". It was {}, because YTMCLI_ENGINE is set", program.display())).unwrap_or_default()
+}
+
+/// The engine comes with this program. `YTMCLI_ENGINE` overrides it.
 fn program() -> Result<PathBuf> {
-    if let Some(program) = env::var_os("YTMCLI_ENGINE").filter(|value| !value.is_empty()) {
-        return Ok(program.into());
+    if let Some(program) = chosen_program() {
+        return Ok(program);
     }
     let own = env::current_exe()?.canonicalize()?;
-    let name = if cfg!(target_os = "macos") {
+    let folder = own.parent().context("ytmcli is not in a folder")?;
+    let installed = if cfg!(target_os = "macos") {
         "ytmcli-engine.app/Contents/MacOS/ytmcli-engine"
     } else {
         "engine/ytmcli-engine"
     };
-    let program = own.parent().context("ytmcli is not in a folder")?.join(name);
-    ensure!(program.exists(), "the player engine is missing. Build both parts with `cargo xtask build`");
-    Ok(program)
+    // The second one is where Cargo puts it.
+    let mut places = [installed, "ytmcli-engine"].into_iter().map(|place| folder.join(place));
+    places.find(|program| program.exists()).context("the player engine is missing. `cargo build` makes it")
 }
 
 fn last_log_line() -> String {

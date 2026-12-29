@@ -10,8 +10,8 @@ use std::{
     thread,
 };
 use ytmcli_protocol::{
-    Command, EngineMessage, Lyrics, Player, Playlist, Queue, Reply, Request, Response, Session, Track, VERSION, decode,
-    encode,
+    Change, Choice, Command, EngineMessage, Lyrics, Player, Playlist, Queue, Reply, Request, Response, Session, Track,
+    VERSION, Visibility, decode, encode,
 };
 
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -72,14 +72,35 @@ fn song() -> Track {
     Track { id: "abc".into(), title: "Song".into(), artist: "Band".into(), length: "3:00".into(), ..Track::default() }
 }
 
+/// The first one belongs to the user, the second one to somebody else.
+fn road_trip() -> Playlist {
+    Playlist { id: "PL1".into(), title: "Road trip".into(), detail: "12 songs".into() }
+}
+
+fn road_songs() -> Playlist {
+    Playlist { id: "PL2".into(), title: "Road songs".into(), detail: String::new() }
+}
+
 fn answer(command: &Command) -> Result<Reply, String> {
     let song = song();
     Ok(match command {
         Command::Search(query) if query == "nobody" => return Err("no songs found".into()),
-        Command::Search(query) => Reply::Tracks { title: query.clone(), tracks: vec![song] },
-        Command::Playlists => {
-            Reply::Playlists(vec![Playlist { id: "PL1".into(), title: "Road trip".into(), detail: "12 songs".into() }])
+        Command::Search(query) if query == "there" => {
+            Reply::Tracks { title: query.clone(), tracks: vec![Track { id: "there".into(), ..song }] }
         }
+        Command::Search(query) => Reply::Tracks { title: query.clone(), tracks: vec![song] },
+        Command::Playlists => Reply::Playlists(vec![road_trip(), road_songs()]),
+        Command::OpenPlaylist(id) => {
+            let other = Track { id: "def".into(), title: "Song two".into(), entry: "e3".into(), ..song.clone() };
+            let entry = |entry: &str| Track { entry: entry.into(), ..song.clone() };
+            Reply::Playlist {
+                title: String::new(),
+                visibility: (id == "PL1").then_some(Visibility::Private),
+                tracks: vec![entry("e1"), entry("e2"), other],
+            }
+        }
+        Command::Choices(id) => Reply::Choices(vec![Choice { playlist: road_trip(), has_song: id == "there" }]),
+        Command::Change(Change::Like { on: false, .. }) => return Err("YouTube Music said no".into()),
         Command::Queue => Reply::Queue(Queue { tracks: vec![song.clone(), song], current: Some(1) }),
         Command::Status => {
             let player = Player {
@@ -121,7 +142,7 @@ fn commands_reach_the_running_engine() {
     check(&["volume"], "40\n", &[Command::Status]);
     check(&["volume", "-5"], "35\n", &[Command::Status, Command::SetVolume(35)]);
     check(&["queue"], "   1     3:00  Song — Band\n►  2     3:00  Song — Band\n", &[Command::Queue]);
-    check(&["playlists"], "Road trip  ·  12 songs\n", &[Command::Playlists]);
+    check(&["playlists"], "Road trip  ·  12 songs\nRoad songs\n", &[Command::Playlists]);
     check(&["playlist", "road"], "► Road trip\n", &[Command::Playlists, Command::PlayPlaylist("PL1".into())]);
     check(
         &["status"],
@@ -135,6 +156,65 @@ fn commands_reach_the_running_engine() {
 }
 
 #[test]
+fn commands_change_playlists_and_likes() {
+    let home = Home::new("change");
+    let engine = home.engine(VERSION, RELEASE, true);
+    let check = |arguments: &[&str], printed: &str, sent: &[Command]| {
+        assert_eq!(text(&home.run(arguments)), printed, "{arguments:?}");
+        assert_eq!(engine.try_iter().collect::<Vec<_>>(), sent, "{arguments:?}");
+    };
+    let (search, playlist) = (Command::Search("some song".into()), || "PL1".to_owned());
+    let (like, open) = (|on| Command::Change(Change::Like { song: "abc".into(), on }), Command::OpenPlaylist);
+    check(&["like"], "Song — Band is in your Liked Music now.\n", &[Command::Status, like(true)]);
+    check(&["unlike", "--song", "some song"], "ytm: YouTube Music said no\n", &[search.clone(), like(false)]);
+
+    let add = Command::Change(Change::Add { playlist: playlist(), song: "abc".into() });
+    let choices = Command::Choices("abc".into());
+    check(&["add", "road"], "Song — Band is in Road trip now.\n", &[Command::Status, choices.clone(), add.clone()]);
+    check(&["add", "road trip", "--song", "some song"], "Song — Band is in Road trip now.\n", &[search, choices, add]);
+
+    let there = [Command::Search("there".into()), Command::Choices("there".into())];
+    check(&["add", "road trip", "--song", "there"], "ytm: Song — Band is already in Road trip\n", &there);
+
+    // The song is in there twice.
+    let remove =
+        |entry: &str| Command::Change(Change::Remove { playlist: playlist(), song: "abc".into(), entry: entry.into() });
+    check(
+        &["remove", "road trip"],
+        "Song — Band is out of Road trip.\n",
+        &[Command::Status, Command::Playlists, open(playlist()), remove("e1"), remove("e2")],
+    );
+    let looked = [Command::Playlists, open(playlist())];
+    let unsure = "ytm: \"band\" fits several songs in Road trip:\n  Song — Band\n  Song two — Band\n";
+    check(&["remove", "road trip", "--song", "band"], unsure, &looked);
+    let (removed, twice) = ("Song — Band is out of Road trip.\n", [remove("e1"), remove("e2")]);
+    check(&["remove", "road trip", "--song", "song"], removed, &[&looked[..], &twice].concat());
+
+    let changed = |change| [Command::Playlists, open(playlist()), Command::Change(change)];
+    let created = Command::Change(Change::Create { title: "Night drive".into(), song: None });
+    check(&["playlists", "create", "Night drive"], "Night drive is ready. Only you can see it.\n", &[created]);
+    let renamed = Change::Rename { playlist: playlist(), title: "Trips".into() };
+    check(&["playlists", "rename", "road trip", "Trips"], "Road trip is called Trips now.\n", &changed(renamed));
+    let shared = Change::ShowTo { playlist: playlist(), visibility: Visibility::Unlisted };
+    let link = "Everyone who has the link can see Road trip.\n";
+    check(&["playlists", "share", "road trip", "link"], link, &changed(shared));
+    check(&["playlists", "share", "road trip", "nobody"], "Only you can see Road trip.\n", &looked);
+    let alone = "ytm: nobody is here to confirm this. Add --yes to go ahead\n";
+    check(&["playlists", "delete", "road trip"], alone, &looked);
+    let deleted = changed(Change::Delete { playlist: playlist() });
+    check(&["playlists", "delete", "road trip", "--yes"], "Road trip is deleted.\n", &deleted);
+    let songs = "   1     3:00  Song — Band\n   2     3:00  Song — Band\n   3     3:00  Song two — Band\n";
+    check(&["playlists", "show", "road"], &format!("Road trip  ·  only you can see it\n{songs}"), &looked);
+
+    // Nothing happens to a playlist that was not meant, or that belongs to somebody else.
+    let several = "ytm: \"road\" fits several playlists: Road trip, Road songs\n";
+    check(&["playlists", "delete", "road", "--yes"], several, &[Command::Playlists]);
+    let not_yours = "ytm: Road songs is not yours, so it can't be changed\n";
+    let looked = [Command::Playlists, open("PL2".into())];
+    check(&["playlists", "rename", "road songs", "Trips"], not_yours, &looked);
+}
+
+#[test]
 fn without_an_engine_nothing_starts_by_accident() {
     let home = Home::new("none");
     let paused = home.run(&["pause"]);
@@ -143,6 +223,7 @@ fn without_an_engine_nothing_starts_by_accident() {
     assert!(home.run(&["quit"]).status.success());
     let failed = home.run(&["search", "x"]);
     assert!(!failed.status.success() && text(&failed).contains("the player engine stopped"));
+    assert!(text(&failed).contains("It was /usr/bin/false, because YTMCLI_ENGINE is set"), "{}", text(&failed));
 }
 
 #[test]
@@ -168,15 +249,19 @@ fn after_an_update_the_old_engine_keeps_its_song() {
 }
 
 #[test]
-fn signing_out_forgets_everything_without_asking_the_page() {
+fn signing_out_forgets_everything_without_asking_the_engine() {
     let home = Home::new("out");
-    let profile = home.0.join("browser/profile");
-    fs::create_dir_all(&profile).unwrap();
+    // The second one is from a version with a browser inside.
+    let saved = [home.0.join("account/session"), home.0.join("browser/profile/Cookies")];
+    for file in &saved {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
     fs::write(home.0.join("settings.json"), "{}").unwrap();
     let engine = home.engine(VERSION, RELEASE, true);
     assert_eq!(text(&home.run(&["logout"])), "You are signed out.\n");
     assert_eq!(engine.try_iter().collect::<Vec<_>>(), [Command::Quit]);
-    assert!(!home.0.join("browser").exists() && home.0.join("settings.json").exists());
+    assert!(!saved.iter().any(|file| file.exists()) && home.0.join("settings.json").exists());
     assert_eq!(text(&home.run(&["logout"])), "You are not signed in.\n");
 }
 
@@ -184,13 +269,13 @@ fn signing_out_forgets_everything_without_asking_the_page() {
 #[test]
 fn a_sign_in_never_stays_where_it_should_not_be() {
     let home = Home::new("place");
-    let (saved, mark) = (home.0.join("browser/profile/Cookies"), home.0.join("browser/in-keychain"));
+    let (saved, mark) = (home.0.join("account/session"), home.0.join("account/in-keychain"));
     // Whether the sign-in survives the start of an engine, and lies in the keychain then.
     let start = |in_keychain: bool| {
         fs::write(home.0.join("settings.json"), format!("{{\"keychain\":{in_keychain}}}")).unwrap();
         fs::create_dir_all(saved.parent().unwrap()).unwrap();
         fs::write(&saved, "").unwrap();
-        assert!(!home.run(&["window"]).status.success());
+        assert!(!home.run(&["search", "x"]).status.success());
         (saved.exists(), mark.exists())
     };
     let has_keychain = cfg!(target_os = "macos");
@@ -198,6 +283,20 @@ fn a_sign_in_never_stays_where_it_should_not_be() {
     assert_eq!(start(true), (!has_keychain, has_keychain));
     assert_eq!(start(true), (true, has_keychain));
     assert_eq!(start(false), (!has_keychain, false));
+}
+
+#[test]
+fn the_browser_of_old_versions_goes_with_the_first_start() {
+    let home = Home::new("browser");
+    let old = [home.0.join("browser/profile/Cookies"), home.0.join("browser.log"), home.0.join("cache/browser/x")];
+    for file in &old {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+    let first = text(&home.run(&["search", "x"]));
+    assert!(first.contains("run `ytm login` once more"), "{first}");
+    assert!(!old.iter().any(|file| file.exists()) && !home.0.join("browser").exists());
+    assert!(!text(&home.run(&["search", "x"])).contains("once more"));
 }
 
 #[test]
@@ -224,7 +323,7 @@ fn uninstalling_removes_what_belongs_to_ytmcli() {
     let home = Home::new("gone");
     let user = home.0.join("user");
     let (data, versions, programs) = (user.join("data"), user.join(".local/lib/ytmcli"), user.join(".local/bin"));
-    for folder in [data.join("browser/Default"), versions.join("0.0.1"), programs.clone()] {
+    for folder in [data.join("account"), data.join("browser/Default"), versions.join("0.0.1"), programs.clone()] {
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(data.join("settings.json"), "{}").unwrap();

@@ -43,16 +43,15 @@ curl -fsSL https://raw.githubusercontent.com/arcphysx/ytmcli/main/install.sh | s
 
 The script finds out which version your computer needs, checks the download and
 puts everything into `~/.local`. It needs no administrator rights, except on
-systems such as Ubuntu 24.04, where it asks before it allows ytmcli to use the
-sandbox that protects you from web pages.
+systems such as Ubuntu 24.04, where it asks before it allows the sign-in window to
+use the sandbox that protects you from web pages.
 
 There is no download for Macs with an Intel processor. You can still
 [build ytmcli yourself](#build) on one.
 
 The app is called ytmcli, its command is `ytm`. Type that to start it.
 
-Most of the download is Chromium, the browser inside ytmcli. Updates are a few
-megabytes, except when they come with a newer Chromium.
+The download has about 5 MB, and an update about 3 MB.
 
 ytmcli keeps itself up to date. It tells you about a new version and
 installs it when you choose **Update now**. In the settings (`,`) you can let it
@@ -76,42 +75,55 @@ ytm uninstall
 ```
 
 It shows what it will remove and asks before it does: the app and its command,
-your settings, the sign-in with its keychain entry if there is one, the browser's
-cache, and the lines for the tab key. Your Google account and your playlists stay
-as they are. On Linux, so does an entry called "Chromium Safe Storage" in your
-desktop's keyring: every Chromium on the computer shares it.
+your settings, the sign-in with its keychain entry if there is one, and the lines for
+the tab key. Your Google account and your playlists stay as they are.
 
 ## How it works
 
-ytmcli has its own browser, [Chromium](https://github.com/chromiumembedded/cef),
-which opens the real music.youtube.com where nobody sees it. The terminal shows
-what that page is doing and presses its buttons for you.
+ytmcli is a music player of its own, not a browser. It asks YouTube Music's servers
+for songs, playlists and sound in the way that YouTube's own page and apps do, decodes
+the sound and plays it.
 
-- **It is the official player.** Adverts play as usual on free accounts. ytmcli
-  does not download music, skip adverts or unlock paid features.
+> [!IMPORTANT]
+> ytmcli is not the official player. It shows no adverts, and
+> [YouTube's terms of service](https://www.youtube.com/t/terms) don't allow players
+> like this. Google could block it or act against an account that uses it. Decide for
+> yourself whether you want to sign in, and with which account.
+
+- **It only plays.** ytmcli saves no music to your disk. The better sound of Premium is
+  only there for accounts that have it.
 - **Your password stays with Google.** You sign in on Google's own page, in a
-  normal browser window with an address bar. ytmcli reads nothing in that window.
+  window with the browser that your system brings along. Its title says which site you
+  are on. ytmcli only takes YouTube's cookies from it when you are done, not your
+  password. Whoever has these cookies is signed in as you, so ytmcli shows them to
+  nobody but YouTube.
 - **You choose how a Mac keeps your sign-in.** ytmcli asks when you sign in. A
   private folder is the default and never asks for a password. The keychain also
   protects copies of your files, such as backups, but macOS then asks for your
   password after every update of ytmcli. The settings can change it later. Neither
   protects your sign-in from a harmful program that you run yourself.
-- **Signing out forgets everything.** ytmcli deletes its browser's whole profile,
-  with cookies, history and cache. That works without an internet connection too.
+- **Signing out forgets everything.** ytmcli deletes the sign-in and all that it
+  knows about your account. That works without an internet connection too.
+- **What you play counts.** If you are signed in, a song that you have listened to for
+  five seconds appears in your YouTube Music history, as it does everywhere else.
 - **It talks to two other places, and says so.** It asks GitHub whether there is
   a new version, unless you turn that off. When you open the lyrics tab, it asks
   [LRCLIB](https://lrclib.net) for the lyrics of the song.
-- **Everything ytmcli adds is Rust.** The part that runs inside the page is
-  compiled to WebAssembly, and only a short script to load it is JavaScript.
+- **It is made with Rust.** The one exception is YouTube's: addresses of its best
+  sound need codes, and the recipe for these is JavaScript. ytmcli runs it with a tiny
+  engine that can calculate, but reach neither your files nor the internet.
 
-ytmcli is not made or endorsed by Google or YouTube, whose terms of service
-apply when you use it.
+YouTube changes its servers now and then, without telling anybody. When songs stop
+playing, look for an update.
+
+ytmcli is not made or endorsed by Google or YouTube.
 
 ## Use
 
 ```sh
 ytm                    # the full-screen player
-ytm login              # sign in with Google, in a browser window
+ytm login              # sign in with Google, in a window
+ytm login --paste      # use the sign-in of your own browser instead
 ytm logout             # sign out and forget everything about the account
 
 ytm play get lucky     # play the best match
@@ -120,6 +132,8 @@ ytm next
 ytm volume +10
 ytm seek 1:30
 ytm playlist road trip # play one of your playlists by name
+ytm add road trip      # put the current song into it
+ytm like               # like the current song
 ytm lyrics             # print the words of the current song
 ytm status --json      # for scripts and status bars
 ytm quit               # stop the music and the background player
@@ -143,11 +157,16 @@ In the full-screen player, everything can be clicked, and `?` shows the keys:
 | `1` `2` `3` `4` | search, queue, playlists, lyrics |
 | `↑` `↓` `enter` | choose and play |
 | `p` | play a whole playlist |
+| `v` `a` | like the chosen song, add it to a playlist |
+| `V` `A` | the same for the song that is playing |
+| `c` `e` | make a new playlist, change one |
+| `x` `z` | take a song out of a playlist, put it back |
+| `J` `K` | move a song down, up in a playlist |
 | `f` | lyrics: follow the music again |
 | `i` `o` | sign in with Google, sign out |
 | `,` | settings |
 | `u` | update ytmcli |
-| `w` | open YouTube Music in a window |
+| `w` | open YouTube Music in your browser |
 | `d` | leave, the music keeps playing |
 | `q` | stop the music and quit |
 | `F1` to `F4` | the four tabs, even while typing |
@@ -157,6 +176,34 @@ Your keyboard's **media keys** and your headphones' buttons control the music
 too, whichever window is in front. So does the **Touch Bar** of older MacBooks,
 through its Now Playing button. If the Touch Bar shows function keys instead,
 iTerm2 labels them with what they do in ytmcli.
+
+### Playlists and likes
+
+These change your account at YouTube Music, so you have to sign in first, and the
+changes appear in its other apps too.
+
+`a` asks which playlist a song goes into, and marks the ones that already have it.
+`c` in there makes a new one with this song. Nobody but you can see a new playlist.
+
+In a playlist of your own, `x` takes a song out, and `z` puts the last one back. `J`
+and `K` move a song, and so do the arrow keys with `shift`. In the list of your
+playlists, `e` changes the name of one and who can see it, and `x` deletes it.
+YouTube Music can't bring a deleted playlist back, so ytmcli asks first.
+
+The shell can do nearly all of this too:
+
+```sh
+ytm add road trip --song "get lucky"    # the best match instead of the current song
+ytm remove road trip                    # take the current song out
+ytm unlike
+
+ytm playlists                           # list them
+ytm playlists show road trip
+ytm playlists create night drive
+ytm playlists rename "night drive" "late drive"
+ytm playlists share "late drive" link   # or everyone, or nobody
+ytm playlists delete late drive
+```
 
 ### Lyrics
 
@@ -179,29 +226,29 @@ prints the same words.
 
 ### Memory
 
-The background player needs about half a gigabyte of memory, as a browser with one
-tab does. ytmcli hides the page from Chromium whenever it can, so that nothing is
-drawn that nobody sees. It quits by itself after 30 minutes without music
-or an open player.
+The background player needs about 30 MB of memory while music plays. It quits by
+itself after 30 minutes without music or an open player.
 
 ## Build
 
-You need a current [Rust](https://rustup.rs) toolchain, CMake and Ninja.
+You need a current [Rust](https://rustup.rs) toolchain. On a Mac, the command line tools
+of Xcode are the only other thing, and on Linux these packages:
 
 ```sh
-# macOS
-brew install cmake ninja
-# Debian and Ubuntu. Without a desktop, Chromium's libraries are needed too:
-# check_libraries in install.sh lists them.
-sudo apt install cmake ninja-build
+# Debian and Ubuntu
+sudo apt install gcc pkg-config libasound2-dev libwebkitgtk-6.0-dev
+# Fedora
+sudo dnf install gcc pkgconf alsa-lib-devel webkitgtk6.0-devel
+# Arch
+sudo pacman -S base-devel alsa-lib webkitgtk-6.0
+```
 
-rustup target add wasm32-unknown-unknown
+```sh
 cargo xtask build
 ```
 
-The first build downloads Chromium, which takes a few minutes, and checks that it
-is exactly the one named in `xtask/chromium.sums`. The result is the folder `target/ytmcli`. Its parts belong together, so to install ytmcli, link to
-it instead of copying the program alone:
+The result is the folder `target/ytmcli`. Its parts belong together, so to install
+ytmcli, link to it instead of copying the program alone:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -211,26 +258,20 @@ ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm
 
 ### Linux
 
-- ytmcli needs a graphical session (X11, or Wayland with XWayland), because its
-  browser does. It does not run on a server over SSH.
+- The music plays through PipeWire or PulseAudio, and through ALSA without them.
+- ytmcli needs no graphical session, except for the sign-in window. That also needs
+  WebKitGTK: `libwebkitgtk-6.0-4` on Debian and Ubuntu, `webkitgtk6.0` on Fedora,
+  `webkitgtk-6.0` on Arch. Without either, use `ytm login --paste`.
 - Some systems, such as Ubuntu 24.04, block the sandbox that protects you from
-  web pages. ytmcli refuses to start without it. The installer takes care of
-  that. For a copy that you build yourself, allow it once after each build:
-
-  ```sh
-  sudo chown root:root target/ytmcli/engine/chrome-sandbox
-  sudo chmod 4755 target/ytmcli/engine/chrome-sandbox
-  ```
-- The installer's solution is a file, `/etc/apparmor.d/ytmcli`, that lets programs in
-  ytmcli's folder create sandboxes of their own. The folder belongs to you, so
-  every program that you run could put itself there and do the same, as on systems
-  without this restriction.
+  web pages, and the sign-in window does not open without it. The installer offers a
+  solution: a file, `/etc/apparmor.d/ytmcli`, that lets programs in ytmcli's folder
+  create sandboxes of their own. The folder belongs to you, so every program that you
+  run could put itself there and do the same, as on systems without this restriction.
 
 ## Develop
 
 ```sh
 git config core.hooksPath .githooks   # once per clone
-cargo xtask build                     # also gets Chromium, which the next two need
 cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
@@ -245,9 +286,9 @@ cargo xtask version minor   # or major, patch, or a version such as 1.2.3
 It puts the new number into `Cargo.toml`, `Cargo.lock` and the changelog, and
 prints the commands to commit, tag and push it. GitHub then builds that tag for all
 three kinds of computers, as a draft that nobody sees yet. Each kind gets three files:
-ytmcli, its Chromium, and both in one for version 0.1.1 and older and for a Linux
-without `xz`. When it is done, sign and
-publish it. From then on, installed copies offer it as an update.
+one for the installer, a smaller one for updates, and a nearly empty one called
+`chromium`, without which version 0.2 can't update. When it is done, sign and publish
+it. From then on, installed copies offer it as an update.
 
 ```sh
 cargo xtask publish
@@ -269,9 +310,8 @@ GitHub counts them, ytmcli itself does not. It also needs `gh`, and write access
 the repository. GitHub deletes the views and clones after two weeks, so the command
 saves them in `~/.config/ytmcli-release/stats.json`.
 
-To move to a newer Chromium, change the version of `cef` in `Cargo.toml`, run
-`cargo update --package cef`, and let `cargo xtask chromium` write down the new
-checksums.
+`cargo test -p ytmcli-engine -- --ignored` asks YouTube's real servers for songs, without
+an account. When music stops playing for everybody, it shows what has changed.
 
 The hooks need [betterleaks](https://betterleaks.com). They
 stop commits that contain secrets, or your computer's or your own name.
@@ -279,25 +319,17 @@ stop commits that contain secrets, or your computer's or your own name.
 | Folder | Contains |
 | --- | --- |
 | `crates/ytmcli` | the terminal program: commands, full-screen player, themes |
-| `crates/engine` | the background player, built on Chromium |
-| `crates/page` | runs inside the YouTube Music page. When Google changes the page, `music.rs` is the file to fix |
-| `crates/protocol` | the messages between the three |
+| `crates/engine` | the background player. When YouTube changes something, `youtube.rs` and `parse.rs` are the files to fix |
+| `crates/signin` | the window where you sign in with Google |
+| `crates/protocol` | the messages between ytmcli and its background player |
 | `xtask` | builds, packages, signs and publishes everything, and shows the statistics |
 
-Your settings and the browser profile, including the Google session, live in
-`~/Library/Application Support/ytmcli` on macOS and `~/.local/share/ytmcli` on
-Linux.
+Your settings and your Google session live in `~/Library/Application Support/ytmcli` on
+macOS and `~/.local/share/ytmcli` on Linux.
 
 ## License
 
 ytmcli is made by Arcphysx and available under the [MIT License](LICENSE).
 
-It is made with many Rust libraries of other people. Every download lists them in
-`library-licenses/LIBRARIES.txt`, with their licenses.
-
-The browser that comes with it is not part of that. It is the
-[Chromium Embedded Framework](https://github.com/chromiumembedded/cef) with
-[Chromium](https://www.chromium.org), and has the licenses of those projects and of
-the many others in them. Every download has them in the folder `chromium-licenses`.
-The `README.txt` there also says what ytmcli leaves out of the browser and where its
-source code is. If you pass ytmcli on, pass that folder on too.
+It is made with many libraries of other people. Every download lists them in
+`library-licenses/LIBRARIES.txt`, with their licenses and where their source code is.

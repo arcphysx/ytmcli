@@ -74,12 +74,9 @@ hash_of() {
   if has sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
 }
 
-# Prints the hash that the release names for a file, or nothing.
-listed() { awk -v name="$1" '$2 == name || $2 == "*" name { print $1 }' "$work/sums"; }
-
 # Downloads a file of the release, checks it and unpacks it.
 fetch() {
-  expected=$(listed "$1")
+  expected=$(awk -v name="$1" '$2 == name || $2 == "*" name { print $1 }' "$work/sums")
   [ -n "$expected" ] || fail "version $version is not available for $platform."
   download "download/v$version/$1" "$work/$1" progress || fail "the download failed."
   [ "$(hash_of "$work/$1")" = "$expected" ] || fail "the download is damaged. Please try again."
@@ -87,42 +84,51 @@ fetch() {
   rm "$work/$1"
 }
 
-# Uses the Chromium of a version that is already here, if it is the right one.
-# Both then share the files, which chromium.txt lists after its first line.
-share_chromium() {
-  for old in "$folder"/[0-9]*; do
-    cmp -s "$old/chromium.txt" "$work/ytmcli/chromium.txt" 2>/dev/null || continue
-    sed 1d "$old/chromium.txt" | while IFS= read -r part; do
-      cp -Rl "$old/$part" "$work/ytmcli/$part" 2>/dev/null || return 1
-    done && return
-  done
-  return 1
+# Prints the libraries that a program needs and this system does not have.
+missing() {
+  { ldd "$1" 2>/dev/null || true; } | awk '/not found/ { print "  " $1 }' | sort -u
 }
 
-# The browser needs libraries that every desktop has, but a small system may not.
+# Prints how to install a package: its name for apt, dnf and pacman.
+package_hint() {
+  if has apt-get; then
+    say "  sudo apt install $1"
+  elif has dnf; then
+    say "  sudo dnf install $2"
+  elif has pacman; then
+    say "  sudo pacman -S $3"
+  fi
+}
+
+# Nearly every system with a desktop has these, but a small one may not.
 check_libraries() {
   has ldd || return 0
-  missing=$(ldd "$1/engine/libcef.so" 2>/dev/null | awk '/not found/ { print "  " $1 }' | sort -u)
-  [ -n "$missing" ] || return 0
-  say ''
-  say "These libraries are missing on this system, and ytmcli does not start without them:"
-  say "$missing"
-  if has apt-get; then
+  libraries=$(missing "$1/engine/ytmcli-engine")
+  if [ -n "$libraries" ]; then
     # Newer systems have another name for this one, and some don't know the old one.
     sound=libasound2
-    if apt-cache show libasound2t64 >/dev/null 2>&1; then sound=libasound2t64; fi
-    say "This usually installs all of them:"
-    say "  sudo apt install libnss3 libatk-bridge2.0-0 libcups2 libgbm1 $sound libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2"
+    if has apt-cache && apt-cache show libasound2t64 >/dev/null 2>&1; then sound=libasound2t64; fi
+    say ''
+    say "These libraries are missing on this system, and ytmcli can't play without them:"
+    say "$libraries"
+    package_hint "$sound" alsa-lib alsa-lib
+  fi
+  if [ -n "$(missing "$1/engine/ytmcli-signin")" ]; then
+    say ''
+    say "To sign in inside a window, ytmcli needs WebKitGTK:"
+    package_hint libwebkitgtk-6.0-4 webkitgtk6.0 webkitgtk-6.0
+    say "Without it, you can still sign in with: ytm login --paste"
   fi
 }
 
 # Ubuntu and some others only let named programs use the sandbox that protects
-# the user from web pages. Prints whether this system does.
+# the user from web pages. Returns whether this system does.
 restricts_sandbox() {
   [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ] &&
     [ ! -e /etc/apparmor.d/ytmcli ]
 }
 
+# The rule names the engine, because the window that it opens inherits it.
 allow_sandbox() {
   profile="abi <abi/4.0>,
 include <tunables/global>
@@ -131,16 +137,17 @@ profile ytmcli $folder/*/engine/ytmcli-engine flags=(unconfined) {
   include if exists <local/ytmcli>
 }"
   say ''
-  say "This system blocks the sandbox that protects you from web pages. ytmcli does"
-  say "not start without it. One file, /etc/apparmor.d/ytmcli, allows it for programs"
-  say "in ytmcli's folder, also after updates. Other programs that you run could use"
-  say "that folder too. Creating the file needs your administrator password."
+  say "The window where you sign in with Google has a sandbox that protects you from"
+  say "web pages. This system blocks it. One file, /etc/apparmor.d/ytmcli, allows it for"
+  say "programs in ytmcli's folder, also after updates. Other programs that you run"
+  say "could use that folder too. Creating the file needs your administrator password."
   if has sudo && ask "Create it now?"; then
     printf '%s\n' "$profile" | sudo tee /etc/apparmor.d/ytmcli >/dev/null &&
       sudo apparmor_parser -r /etc/apparmor.d/ytmcli && return
   fi
   say ''
-  say "To do it yourself, put this into /etc/apparmor.d/ytmcli:"
+  say "Without it, you can sign in with: ytm login --paste"
+  say "To do it later, put this into /etc/apparmor.d/ytmcli:"
   say ''
   say "$profile"
   say ''
@@ -200,16 +207,8 @@ main() {
   else
     say "Downloading ytmcli $version for $platform..."
     download "download/v$version/SHA256SUMS" "$work/sums" || fail "the list of checksums is missing."
-    # Not every Linux can unpack xz. For the others, there is one file with everything.
-    if { [ "${platform%-*}" = macos ] || has xz; } && [ -n "$(listed "ytmcli-$platform.tar.xz")" ]; then
-      fetch "ytmcli-$platform.tar.xz"
-      if ! share_chromium; then
-        say "Downloading Chromium, the browser that ytmcli is built on..."
-        fetch "chromium-$platform.tar.xz"
-      fi
-    else
-      fetch "ytmcli-$platform.tar.gz"
-    fi
+    # There is a smaller one for updates, but not every Linux can unpack that.
+    fetch "ytmcli-$platform.tar.gz"
     [ "$("$work/ytmcli/ytm" -V)" = "ytmcli $version" ] || fail "it does not run on this computer."
     rm -rf "${folder:?}/$version"
     mv "$work/ytmcli" "$folder/$version"

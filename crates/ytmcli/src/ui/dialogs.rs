@@ -30,10 +30,14 @@ impl Canvas<'_> {
             Overlay::Keychain { sign_in } => self.keychain(area, sign_in),
             Overlay::Settings => self.settings(area),
             Overlay::Update => self.update(area),
+            Overlay::AddTo => self.add_to(area),
+            Overlay::Name => self.name(area),
+            Overlay::Playlist => self.playlist(area),
+            Overlay::Delete => self.delete(area),
         }
     }
 
-    fn dialog(&mut self, area: Rect, width: u16, height: u16, title: &str) -> Rect {
+    pub(super) fn dialog(&mut self, area: Rect, width: u16, height: u16, title: &str) -> Rect {
         let (width, height) = (width.min(area.width), height.min(area.height));
         let place = Rect { x: (area.width - width) / 2, y: (area.height - height) / 2, width, height };
         let shadow = Rect { x: place.x + 2, y: place.y + 1, ..place }.intersection(area);
@@ -44,11 +48,16 @@ impl Canvas<'_> {
     }
 
     /// The dialog's buttons side by side. The chosen one has marks.
-    fn choices(&mut self, area: Rect, y: u16, choices: &[(&str, &str, Action)]) {
+    pub(super) fn choices(&mut self, area: Rect, y: u16, choices: &[(&str, &str, Action)]) {
+        self.choices_from(area, y, 0, choices);
+    }
+
+    /// The same for a dialog that has something else to choose before its buttons.
+    pub(super) fn choices_from(&mut self, area: Rect, y: u16, first: usize, choices: &[(&str, &str, Action)]) {
         let width: u16 = choices.iter().map(|(key, label, _)| (key.width() + label.width()) as u16 + 7).sum();
         let mut x = area.x + area.width.saturating_sub(width) / 2;
         for (at, (key, label, action)) in choices.iter().enumerate() {
-            let is_chosen = self.app.focus == at;
+            let is_chosen = self.app.focus == first + at;
             let mark = self.style(self.theme.accent).bold();
             self.text(x, y, 1, if is_chosen { "▸" } else { " " }, mark);
             x = self.button(x + 1, y, key, label, *action);
@@ -70,34 +79,39 @@ impl Canvas<'_> {
             ("↑ ↓ enter", "choose and play"),
             ("p", "play a whole playlist"),
             ("f", "lyrics: follow the music"),
+            ("v  a", "like, add to a playlist"),
+            ("V  A", "the same for what plays"),
         ];
         const APP: &[(&str, &str)] = &[
             ("1 2 3 4", "search to lyrics"),
             ("i  o", "sign in, sign out"),
             (",", "settings"),
             ("u", "update ytmcli"),
-            ("w", "YouTube Music in a window"),
+            ("w", "YouTube Music in a browser"),
             ("d", "leave, music keeps playing"),
             ("q", "stop the music and quit"),
             ("F1 – F4", "the tabs, while typing too"),
             ("F7 F8 F9", "back, play, next"),
+            ("c  e", "new playlist, change one"),
+            ("x z J K", "take out, put back, move"),
         ];
         let theme = self.theme;
-        let is_wide = area.width >= 84;
+        let is_wide = area.width >= 78;
         let rows = if is_wide { MUSIC.len().max(APP.len()) } else { MUSIC.len() + APP.len() } as u16;
-        let inner = self.dialog(area, if is_wide { 82 } else { 46 }, rows + 8, "HELP");
-        let columns = if is_wide { [(MUSIC, 0, 0), (APP, 39, 0)] } else { [(MUSIC, 0, 0), (APP, 0, MUSIC.len())] };
+        let inner = self.dialog(area, if is_wide { 78 } else { 46 }, rows + 8, "HELP");
+        let columns = if is_wide { [(MUSIC, 0, 0), (APP, 36, 0)] } else { [(MUSIC, 0, 0), (APP, 0, MUSIC.len())] };
         for (keys, left, top) in columns {
             for (at, (key, meaning)) in keys.iter().enumerate() {
                 let y = inner.y + 1 + (top + at) as u16;
                 if y + 1 < inner.bottom() {
                     self.text(inner.x + left, y, 10, *key, self.style(theme.display).bold());
-                    let width = inner.width.saturating_sub(left + 11);
-                    self.text(inner.x + left + 11, y, width, *meaning, self.style(theme.text));
+                    let width = inner.width.saturating_sub(left + 10);
+                    self.text(inner.x + left + 10, y, width, *meaning, self.style(theme.text));
                 }
             }
         }
-        if inner.height > 3 {
+        // In a small window, the keys matter more.
+        if inner.height >= rows + 4 {
             let note = "The media keys and the mouse work too.";
             self.centered(inner, inner.bottom() - 3, note, self.style(theme.detail));
             let (version, credit) = (concat!("ytmcli ", env!("CARGO_PKG_VERSION"), ", "), "made by ");

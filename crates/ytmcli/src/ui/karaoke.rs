@@ -146,7 +146,6 @@ impl Canvas<'_> {
         let songbook = &self.app.songbook;
         let (text, more) = match (&self.app.player.track, &songbook.search) {
             (None, _) => ("Play a song to sing along.".into(), ""),
-            _ if self.app.player.ad => ("The lyrics start after the advert.".into(), ""),
             (_, Search::NotAsked) => ("Waiting for the song…".into(), ""),
             (_, Search::Waiting) => (format!("{} Looking for the lyrics…", self.spinner()), ""),
             (_, Search::Done) => match &songbook.problem {

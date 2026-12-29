@@ -6,10 +6,12 @@ mod dots;
 mod karaoke;
 mod opening;
 mod pixels;
+mod playlists;
 
 use crate::{
     app::{Action, App, List, Tab, Target, TargetKind, Update},
     theme::{Theme, mix},
+    web,
 };
 use ratatui::{
     Frame,
@@ -166,7 +168,7 @@ impl Canvas<'_> {
     fn credit(&mut self, x: u16, y: u16, words: &str, style: Style) -> u16 {
         let area = Rect { x, y, width: (words.width() + AUTHOR.width()) as u16, height: 1 };
         let style = if self.is_hovered(area) { self.style(self.theme.accent).bold() } else { style };
-        self.target(area, TargetKind::Button(Action::OpenProject));
+        self.target(area, TargetKind::Button(Action::ShowPage(web::PROJECT)));
         self.text(x, y, area.width, Line::from(vec![Span::raw(words), Span::raw(AUTHOR).underlined()]), style)
     }
 
@@ -249,10 +251,7 @@ impl Canvas<'_> {
                 (state, Some(button("o", "SIGN OUT", Action::AskSignOut)))
             }
             Session::WindowOpen => {
-                (lamp(theme.detail, "SEE BROWSER WINDOW"), Some(button("i", "SHOW", Action::SignIn)))
-            }
-            Session::NeedsAttention => {
-                (lamp(theme.warning, "GOOGLE ASKS"), Some(button("w", "ANSWER", Action::OpenWindow)))
+                (lamp(theme.detail, "SEE SIGN-IN WINDOW"), Some(button("i", "SHOW", Action::SignIn)))
             }
             Session::Offline => (lamp(theme.warning, "OFFLINE"), None),
         };
@@ -440,7 +439,7 @@ impl Canvas<'_> {
         let Some(playlists) = &self.app.playlists else {
             return match self.app.session {
                 Session::SignedIn { .. } => self.message(area, "Loading your playlists…", None),
-                Session::WindowOpen => self.message(area, "Sign in inside the browser window to continue.", None),
+                Session::WindowOpen => self.message(area, "Sign in inside the other window to continue.", None),
                 Session::SignedOut => {
                     let button = Some(("i", "SIGN IN", Action::SignIn));
                     self.message(area, "Sign in with Google to see your playlists.", button);
@@ -449,7 +448,8 @@ impl Canvas<'_> {
             };
         };
         if playlists.items.is_empty() {
-            return self.message(area, "You have no playlists yet.", None);
+            let button = Some(("c", "NEW PLAYLIST", Action::NewPlaylist));
+            return self.message(area, "You have no playlists yet.", button);
         }
         let columns = [(area.width.saturating_sub(4) * 6 / 10).max(10), 0];
         let rows: Vec<_> = playlists.items.iter().map(|item| (item.title.clone(), item.detail.clone())).collect();
@@ -476,7 +476,12 @@ impl Canvas<'_> {
         };
         let tracks = list(self.app).items.clone();
         if tracks.is_empty() {
-            return self.message(area, "Nothing here.", None);
+            let is_own = self.app.open.as_ref().is_some_and(|open| open.visibility.is_some());
+            let hint = match self.app.tab == Tab::Playlists && is_own {
+                true => "No songs yet. Choose one somewhere else and press a to add it.",
+                false => "Nothing here.",
+            };
+            return self.message(area, hint, None);
         }
         let digits = tracks.len().to_string().len().max(2) as u16;
         self.rows(
@@ -512,7 +517,8 @@ impl Canvas<'_> {
                     (cell(&track.title, title), title_role),
                     (cell(&track.artist, artist), Role::Detail),
                     (cell(&track.album, album), Role::Quiet),
-                    (format!("{:>8}", track.length), Role::Quiet),
+                    (if track.liked == Some(true) { "♥" } else { " " }.into(), Role::Liked),
+                    (format!("{:>7}", track.length), Role::Quiet),
                 ]
             },
         );
@@ -551,6 +557,7 @@ impl Canvas<'_> {
                     Role::Detail => theme.detail,
                     Role::Quiet => theme.muted,
                     Role::Playing => theme.good,
+                    Role::Liked => theme.accent,
                 };
                 let style = Style::new().fg(mix(back, color, light)).bg(back);
                 let style = if is_selected && role == Role::Main { style.bold() } else { style };
@@ -587,18 +594,36 @@ impl Canvas<'_> {
             return;
         }
         let play = ("space", if self.app.player.playing { "pause" } else { "play" }, Action::Toggle);
+        let add = ("a", "add to playlist", Action::AddToPlaylist { playing: false });
+        let is_own = self.app.open.as_ref().is_some_and(|open| open.visibility.is_some());
         let hints: &[(&str, &str, Action)] = match self.app.tab {
             _ if self.app.editing => &[("enter", "search", Action::Activate), ("esc", "done", Action::Back)],
-            Tab::Playlists if self.app.open.is_none() => {
-                &[("enter", "open", Action::Activate), ("p", "play all", Action::PlayAll)]
-            }
+            Tab::Playlists if self.app.open.is_none() => &[
+                ("enter", "open", Action::Activate),
+                ("p", "play all", Action::PlayAll),
+                ("c", "new", Action::NewPlaylist),
+                ("e", "change", Action::EditPlaylist),
+                ("x", "delete", Action::TakeOut),
+            ],
+            Tab::Playlists if is_own => &[
+                ("enter", "play", Action::Activate),
+                ("p", "play all", Action::PlayAll),
+                ("x", "take out", Action::TakeOut),
+                ("J", "", Action::MoveSong(1)),
+                ("K", "move", Action::MoveSong(-1)),
+                ("esc", "back", Action::Back),
+            ],
             Tab::Playlists => &[
                 ("enter", "play", Action::Activate),
                 ("p", "play all", Action::PlayAll),
+                add,
                 ("esc", "back", Action::Back),
             ],
             Tab::Lyrics if !self.app.songbook.is_reading_ahead() => &[],
             Tab::Lyrics => &[("enter", "sing from here", Action::Activate), ("f", "follow", Action::Back)],
+            Tab::Search | Tab::Queue if self.app.is_signed_in() => {
+                &[("enter", "play", Action::Activate), ("/", "search", Action::EditSearch), add]
+            }
             Tab::Search | Tab::Queue => &[("enter", "play", Action::Activate), ("/", "search", Action::EditSearch)],
         };
         let always: &[(&str, &str, Action)] = match self.app.editing {
@@ -613,20 +638,20 @@ impl Canvas<'_> {
         };
         let mut x = area.x;
         for (key, label, action) in hints.iter().chain(always) {
-            let hint = Rect { x, width: (key.width() + label.width() + 1) as u16, ..area };
+            // Two keys with one meaning stand close together.
+            let (label, gap) = if label.is_empty() { (String::new(), 1) } else { (format!(" {label}"), 3) };
+            let hint = Rect { x, width: (key.width() + label.width()) as u16, ..area };
             if hint.right() > area.right() {
                 break;
             }
             let color = if self.is_hovered(hint) { theme.text } else { theme.muted };
-            let line = Line::from(vec![
-                Span::styled(*key, Style::new().fg(theme.accent).bold()),
-                Span::styled(format!(" {label}"), color),
-            ]);
+            let line =
+                Line::from(vec![Span::styled(*key, Style::new().fg(theme.accent).bold()), Span::styled(label, color)]);
             self.text(x, area.y, hint.width, line, Style::new());
             if !self.app.editing {
                 self.target(hint, TargetKind::Button(*action));
             }
-            x = hint.right() + 3;
+            x = hint.right() + gap;
         }
     }
 }
@@ -637,6 +662,7 @@ enum Role {
     Detail,
     Quiet,
     Playing,
+    Liked,
 }
 
 // ---- Text ----

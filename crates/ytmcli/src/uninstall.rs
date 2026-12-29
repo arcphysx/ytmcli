@@ -1,18 +1,21 @@
 //! Removes everything that ytmcli has ever put on this computer.
 
-use crate::{engine, shell, update};
+use crate::{browser, engine, keychain, shell, update};
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
     fs::{self, File},
     io::{IsTerminal, Write, stdin, stdout},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 use ytmcli_protocol::paths;
 
-/// Lets Chromium use its sandbox on some Linux systems. `install.sh` offers it.
+/// Lets the sign-in window use its sandbox on some Linux systems. `install.sh` offers it.
 const SANDBOX_RULE: &str = "/etc/apparmor.d/ytmcli";
+
+/// What macOS calls the engine and its sign-in window.
+const APP: &str = "ytmcli.engine";
 
 /// Something to remove, and what it is for.
 struct Trace {
@@ -24,7 +27,7 @@ struct Trace {
 enum Place {
     /// A folder that belongs to ytmcli alone.
     Folder(PathBuf),
-    /// The same, but many of them with odd names.
+    /// Files and folders with odd names.
     Leftovers(Vec<PathBuf>),
     /// The settings, the sign-in and the logs.
     Home(PathBuf),
@@ -33,7 +36,7 @@ enum Place {
     Link(PathBuf),
     /// A few lines in a file of the user's.
     Lines(PathBuf),
-    Keychain,
+    Keychain([&'static str; 2]),
     /// Needs the administrator.
     SandboxRule,
 }
@@ -54,9 +57,6 @@ pub fn uninstall(is_sure: bool) -> Result<()> {
             println!("  {name:width$}  {}", trace.about);
         }
         println!("\nYour Google account, your playlists and your music stay as they are.");
-        if cfg!(target_os = "linux") {
-            println!("So does \"Chromium Safe Storage\" in your keyring, because Chromium itself uses that as well.");
-        }
         if !is_sure && !confirm()? {
             println!("Nothing was removed.");
             return Ok(());
@@ -91,25 +91,28 @@ fn confirm() -> Result<bool> {
 fn find(user: &Path, own: &Path, versions: &Path) -> Result<Vec<Trace>> {
     let mut traces = Vec::new();
     let mut add = |place, about| traces.push(Trace { place, about });
-    if has_keychain_entry() {
-        add(Place::Keychain, "protects your Google sign-in");
+    for entry in [paths::KEYCHAIN_ENTRY, browser::KEYCHAIN_ENTRY] {
+        if keychain::has(entry) {
+            add(Place::Keychain(entry), "protects your Google sign-in");
+        }
     }
     let home = paths::home()?;
     if home.exists() {
         add(Place::Home(home), "your settings and your Google sign-in");
     }
-    if let Some(cache) = paths::cache()?.filter(|cache| cache.exists()) {
-        add(Place::Folder(cache), "the browser's cache");
+    let cache = paths::cache()?;
+    if cache.exists() && !cache.starts_with(paths::home()?) {
+        add(Place::Folder(cache), "things that can be downloaded again");
     }
-    let leftovers = leftovers();
+    let leftovers = leftovers(user);
     if !leftovers.is_empty() {
-        add(Place::Leftovers(leftovers), "left behind by the browser");
+        add(Place::Leftovers(leftovers), "left behind by the sign-in window");
     }
     for file in shell::changed_files(user) {
         add(Place::Lines(file), "the lines for the tab key");
     }
     if cfg!(target_os = "linux") && Path::new(SANDBOX_RULE).exists() {
-        add(Place::SandboxRule, "allows the browser's sandbox (asks for your password)");
+        add(Place::SandboxRule, "for the sandbox of the sign-in window (asks for your password)");
     }
     for link in links(user, own, versions) {
         add(Place::Link(link), "the command");
@@ -139,31 +142,22 @@ fn links(user: &Path, own: &Path, versions: &Path) -> Vec<PathBuf> {
     links
 }
 
-/// What Chromium leaves in the system's folders for temporary files on macOS.
-fn leftovers() -> Vec<PathBuf> {
+/// What the browser of macOS keeps for every app that shows a page. There is
+/// nothing about the user in it, because the window itself forgets everything.
+fn leftovers(user: &Path) -> Vec<PathBuf> {
     if !cfg!(target_os = "macos") || paths::is_home_moved() {
         return Vec::new();
     }
+    let library = user.join("Library");
+    let own = [library.join("WebKit").join(APP), library.join(format!("Preferences/{APP}.plist"))];
     let temporary = env::temp_dir();
     let caches = temporary.parent().map(|folder| folder.join("C"));
     let folders = [Some(temporary), caches].into_iter().flatten();
     let entries = folders.filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
-    let is_ours = |name: &str| name == "ytmcli.engine" || name.starts_with("ytmcli.engine.");
+    // Versions before 0.3.0 had folders with longer names.
+    let is_ours = |name: &str| name == APP || name.starts_with("ytmcli.engine.") || name.ends_with("+ytmcli.engine");
     let ours = entries.filter(|entry| entry.file_name().to_str().is_some_and(is_ours));
-    ours.map(|entry| entry.path()).filter(|path| path.is_dir()).collect()
-}
-
-/// The entry belongs to the usual profile, so another one leaves it alone.
-fn has_keychain_entry() -> bool {
-    engine::HAS_KEYCHAIN && !paths::is_home_moved() && keychain("find-generic-password").is_ok_and(|found| found)
-}
-
-/// Neither finding nor deleting an entry makes macOS ask for a password.
-fn keychain(task: &str) -> Result<bool> {
-    let [service, account] = paths::KEYCHAIN_ENTRY;
-    let mut command = Command::new("/usr/bin/security");
-    command.args([task, "-s", service, "-a", account]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    Ok(command.status()?.success())
+    own.into_iter().filter(|path| path.exists()).chain(ours.map(|entry| entry.path())).collect()
 }
 
 impl Place {
@@ -173,7 +167,7 @@ impl Place {
                 shell::shorten(path, user)
             }
             Self::Leftovers(_) => "temporary files".into(),
-            Self::Keychain => format!("\"{}\" in the macOS keychain", paths::KEYCHAIN_ENTRY[0]),
+            Self::Keychain([name, _]) => format!("\"{name}\" in the macOS keychain"),
             Self::SandboxRule => SANDBOX_RULE.into(),
         }
     }
@@ -181,11 +175,15 @@ impl Place {
     fn remove(&self) -> Result<()> {
         match self {
             Self::Folder(path) => engine::remove_folder(path)?,
-            Self::Leftovers(folders) => {
-                folders.iter().try_for_each(|folder| engine::remove_folder(folder))?;
+            Self::Leftovers(paths) => {
+                for path in paths {
+                    if path.is_dir() { engine::remove_folder(path)? } else { fs::remove_file(path)? }
+                }
             }
             Self::Home(path) => remove_known(path, |name| {
-                ["browser", "browser.log", "engine.log", "engine.sock"].contains(&name) || name.starts_with("settings.")
+                let folders = ["account", "cache", "browser"];
+                let files = ["browser.log", "engine.log", "engine.sock", "volume"];
+                folders.contains(&name) || files.contains(&name) || name.starts_with("settings.")
             })?,
             Self::Versions(path) => remove_known(path, |name| {
                 let is_version = name.parse::<update::Version>().is_ok();
@@ -193,7 +191,7 @@ impl Place {
             })?,
             Self::Link(path) => fs::remove_file(path)?,
             Self::Lines(path) => shell::clean(path)?,
-            Self::Keychain => ensure!(keychain("delete-generic-password")?, "the keychain refused"),
+            Self::Keychain(entry) => keychain::remove(*entry)?,
             Self::SandboxRule => {
                 // Takes effect at once, and stays away after a restart.
                 let script = format!("apparmor_parser -R {SANDBOX_RULE}; rm -f {SANDBOX_RULE}");

@@ -24,11 +24,27 @@ jobs:
       matrix:
         include:
           - { platform: macos-arm64, runner: macos-15 }
-          # The oldest systems on offer, because newer ones can run what they build.
-          - { platform: linux-x64, runner: ubuntu-22.04 }
-          - { platform: linux-arm64, runner: ubuntu-22.04-arm }
+          # What an old system builds also runs on newer ones, but not the other way
+          # round. The small image is one, whatever the machine around it is. Alpine
+          # would be smaller still, but its programs only run on Alpine.
+          - { platform: linux-x64, runner: ubuntu-24.04, image: "ubuntu:22.04" }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, image: "ubuntu:22.04" }
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install the build tools
+        if: matrix.image
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc git libasound2-dev libc6-dev \
+            libwebkitgtk-6.0-dev pkg-config xz-utils
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -36,34 +52,23 @@ jobs:
         run: |
           grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
           grep -qF "## ${GITHUB_REF_NAME#v} (" CHANGELOG.md
-      - name: Install the build tools
+      - name: Install Rust
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update
-            # The engine can only be linked where Chromium's libraries are.
-            sudo apt-get install -y cmake ninja-build libnss3 libatk-bridge2.0-0 libcups2 libgbm1 libasound2 \
-              libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2
-          else
-            brew install cmake ninja
-          fi
-          rustup update --no-self-update stable
+          rustup toolchain install stable --no-self-update --profile minimal
           rustup default stable
-          rustup target add wasm32-unknown-unknown
-      - run: cargo test --locked --workspace --exclude ytmcli-engine --exclude xtask-bundle
+      - run: cargo test --locked --workspace
       - run: cargo xtask package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform }}
-          path: |
-            target/ytmcli-${{ matrix.platform }}.tar.*
-            target/chromium-${{ matrix.platform }}.tar.xz
+          path: target/*-${{ matrix.platform }}.tar.*
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
   draft:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     permissions:
       contents: write
     steps:
@@ -83,10 +88,9 @@ jobs:
           printf '%s\n' "${GITHUB_REF_NAME#v}" > VERSION
           # This version's part of the changelog.
           awk -v version="${GITHUB_REF_NAME#v}" '/^## / { ours = $2 == version; next } ours' ../CHANGELOG.md > notes
-          # The licenses of the browser want this to be easy to find.
           {
-            echo 'The downloads contain Chromium, which has its own licenses. They are in the folder'
-            echo '`chromium-licenses`, whose `README.txt` also says where its source code is.'
+            echo
+            echo 'The files called `chromium` have no browser in them. Version 0.2 can not update without them.'
           } >> notes
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "ytmcli ${GITHUB_REF_NAME#v}" --notes-file notes \

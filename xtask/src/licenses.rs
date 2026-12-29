@@ -4,7 +4,7 @@
 //! bring it along. `xtask/licenses` has the notices of projects that only keep it in
 //! their repository, under the last part of the repository's address.
 
-use crate::cargo;
+use crate::{cargo, package::PROGRAMS};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -14,17 +14,18 @@ use std::{
     process::Command,
 };
 
-const PROGRAMS: [&str; 2] = ["ytmcli", "ytmcli-engine"];
-const PAGE: (&str, &str) = ("ytmcli-page", "wasm32-unknown-unknown");
+/// JavaScript that is inside the engine. Its licenses are at the top.
+const SOLVER: &str = include_str!("../../crates/engine/solver/yt.solver.lib.min.js");
+const SOLVER_HOME: &str = "https://github.com/yt-dlp/ejs";
 const NAMES: [&str; 6] = ["license", "licence", "copying", "copyright", "notice", "unlicense"];
 const ABOUT: &str = "\
 THE LIBRARIES IN YTMCLI
 
-ytmcli is made with these Rust libraries. The list has their licenses, as their
-authors state them, and where they come from. All texts are below it.
+ytmcli is made with these libraries. The list has their licenses, as their authors
+state them, and where they and their source code come from. All texts are below it.
+None of them was changed.
 
-RUST-LICENSES.html belongs to Rust's own standard library, and CEF-LICENSE.txt to
-the parts of the Chromium Embedded Framework that are in ytmcli itself.
+RUST-LICENSES.html belongs to Rust's own standard library.
 
 ";
 
@@ -39,7 +40,7 @@ struct Library {
 /// The notices of everything in the programs for one kind of computer.
 pub fn notices(root: &Path, target: &str) -> Result<String> {
     let mut libraries = libraries(root, &PROGRAMS, target)?;
-    libraries.append(&mut self::libraries(root, &[PAGE.0], PAGE.1)?);
+    libraries.insert(solver()?);
     let mut all = ABOUT.to_owned();
     // Many have the same text, which is there only once.
     let mut texts: Vec<(&str, Vec<&str>)> = Vec::new();
@@ -57,6 +58,25 @@ pub fn notices(root: &Path, target: &str) -> Result<String> {
         all += &format!("\n{}\n{}\n\n{}\n", "=".repeat(80), users.join(", "), text.trim_matches('\n'));
     }
     Ok(all)
+}
+
+/// The program that finds the recipe for YouTube's codes, with what is in it.
+fn solver() -> Result<Library> {
+    let (text, _) = SOLVER.split_once("*/").context("the solver comes without its licenses")?;
+    let text: Vec<_> = text.lines().skip(1).map(|line| line.trim_start_matches(" *").trim_start()).collect();
+    Ok(Library {
+        name: "yt-dlp-ejs, with astring and meriyah".into(),
+        license: "Unlicense, MIT and ISC".into(),
+        home: SOLVER_HOME.into(),
+        texts: vec![text.join("\n")],
+    })
+}
+
+/// What Cargo calls this kind of computer.
+pub fn host() -> Result<String> {
+    let answer = output(Command::new("rustc").arg("-vV"))?;
+    let host = answer.lines().find_map(|line| line.strip_prefix("host: "));
+    host.map(Into::into).context("rustc does not say what it runs on")
 }
 
 /// The notices of Rust's standard library, which come with the compiler.
@@ -94,7 +114,7 @@ fn libraries(root: &Path, packages: &[&str], target: &str) -> Result<BTreeSet<Li
         find_texts(folder, &mut texts)?;
         if texts.is_empty() {
             let project = text("repository").trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-            let file = root.join(format!("xtask/licenses/{project}.txt"));
+            let file = root.join(format!("xtask/licenses/{}.txt", project.trim_end_matches(".git")));
             texts.push(fs::read_to_string(&file).with_context(|| {
                 format!(
                     "{name} comes without its license. Look for it in {} and put it into {}",
@@ -140,11 +160,13 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
             let all = notices(root, target).unwrap();
-            // A usual one, one without a text of its own, C code in a folder, and the page's.
-            for text in ["\nserde 1.", "Copyright (c) 2023 Wu Yuwei", "the fiat-crypto authors", "\nwasm-bindgen 0."] {
+            // A usual one, C code in folders, the decoder, and JavaScript.
+            let texts =
+                ["\nserde 1.", "the fiat-crypto authors", "Fabrice Bellard", "Mozilla Public License", "David Bonnet"];
+            for text in texts {
                 assert!(all.contains(text), "{target} has no {text}");
             }
-            assert!(!all.contains("\nxtask") && !all.contains("\nsyn "), "these are only for building");
+            assert!(!all.contains("\nxtask") && !all.contains("\nclap_derive "), "these are only for building");
             // Some libraries have the same text in several folders.
             for users in all.split(&format!("\n{}\n", "=".repeat(80))).skip(1).filter_map(|part| part.lines().next()) {
                 let users: Vec<_> = users.split(", ").collect();

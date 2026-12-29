@@ -1,12 +1,14 @@
 //! Runs the full-screen player: connects keys, mouse, engine and screen.
 
 use crate::{
-    app::{App, Exit, Job, News, PROJECT},
+    app::{App, Exit, Job, News},
+    browser,
     engine::{self, Commands, Engine},
     lyrics,
     settings::Settings,
     theme, touchbar, ui,
     update::{self, Installation},
+    web,
 };
 use anyhow::Result;
 use ratatui::{
@@ -20,7 +22,7 @@ use ratatui::{
 use std::{
     io::stdout,
     os::unix::process::CommandExt,
-    process::{self, Stdio},
+    process,
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -56,10 +58,12 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
 
     let mut workshop =
         Workshop { send, installation, number: 0, starting: None, engine: None, engine_release: String::new() };
+    let had_browser = browser::was_here();
     // The screen opens at once and shows something while the engine starts.
     workshop.start_engine(false);
     let mut screen = Screen::open()?;
     let mut app = App::new(Instant::now(), Settings::load(), workshop.installation.is_some());
+    app.had_browser = had_browser;
     if !app.settings.skip_opening {
         app.open();
     }
@@ -244,27 +248,13 @@ impl Workshop {
                 app.disconnected();
                 self.start_engine(true);
             }
-            Job::OpenProject => drop(thread::spawn(move || {
-                if !show_in_browser(PROJECT) {
-                    report(News::NotOpened);
+            Job::ShowPage(address) => drop(thread::spawn(move || {
+                if !web::show(address) {
+                    report(News::NotShown(address));
                 }
             })),
         }
     }
-}
-
-/// Opens an address in the user's own browser. Returns whether that worked.
-fn show_in_browser(address: &str) -> bool {
-    let program = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
-    process::Command::new(program)
-        .arg(address)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // The browser may belong to this program from now on, but not to this terminal.
-        .process_group(0)
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 /// The terminal in full-screen mode. Dropping it restores the terminal.

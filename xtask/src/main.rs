@@ -6,7 +6,6 @@
 //! `cargo xtask publish` signs and publishes it with the key from `cargo xtask key`.
 //! `cargo xtask stats` shows how many people came.
 
-mod chromium;
 mod licenses;
 mod package;
 mod signing;
@@ -15,12 +14,11 @@ mod version;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    env, fs,
+    env,
     path::{Path, PathBuf},
     process::Command,
 };
 
-const LOADER: &str = include_str!("loader.js");
 const NO_GH: &str = "cannot run gh. It is GitHub's own tool: https://cli.github.com";
 
 fn main() -> Result<()> {
@@ -33,20 +31,16 @@ fn main() -> Result<()> {
         ["version", wanted] => return version::set(root, wanted),
         ["publish"] => return signing::publish(root),
         ["key"] => return signing::create_key(root),
-        ["chromium"] => return chromium::update(root),
         ["stats"] => return stats::show(),
         _ => bail!(
-            "usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3> | publish | key | chromium | stats"
+            "usage: cargo xtask build [--debug] | package | version <major|minor|patch|1.2.3> | publish | key | stats"
         ),
     };
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let profile = target.join(if release { "release" } else { "debug" });
 
-    // Comes first, because Cargo runs parts of Chromium's build.
-    let chromium = chromium::prepare(root)?;
-    let page = build_page(root, &target)?;
     let mut build = cargo(root);
-    build.args(["build", "--package", "ytmcli", "--package", "ytmcli-engine"]).env("YTMCLI_PAGE_DIR", &page);
+    build.arg("build").args(package::PROGRAMS.iter().flat_map(|name| ["--package", name]));
     if release {
         build.arg("--release");
     }
@@ -55,18 +49,9 @@ fn main() -> Result<()> {
     }
     run(&mut build)?;
 
-    // From scratch, so that nothing old is left in it. Replacing a program in
-    // place would also crash a running copy.
     let output = target.join("ytmcli");
-    if output.exists() {
-        fs::remove_dir_all(&output)?;
-    }
-    fs::create_dir_all(&output)?;
-    run(cargo(root).args(["run", "--quiet", "--package", "xtask-bundle", "--"]).arg(&output).arg(&profile))?;
-    let program = output.join("ytm");
-    fs::copy(profile.join("ytm"), &program)?;
-    println!("Built {}", program.display());
-    if archive { package::package(root, &target, &output, &chromium) } else { Ok(()) }
+    package::assemble(&profile, &output)?;
+    if archive { package::package(root, &target, &output) } else { Ok(()) }
 }
 
 /// Which commit this is, for `ytm --version`. Unknown without Git.
@@ -89,33 +74,6 @@ fn cargo(root: &Path) -> Command {
 fn run(command: &mut Command) -> Result<()> {
     let status = command.status().with_context(|| format!("cannot run {command:?}"))?;
     ensure!(status.success(), "{command:?} failed");
-    Ok(())
-}
-
-/// Compiles the page module to WebAssembly. Always optimized, because it is
-/// sent into the page as text.
-fn build_page(root: &Path, target: &Path) -> Result<PathBuf> {
-    const TARGET: &str = "wasm32-unknown-unknown";
-    run(cargo(root).args(["build", "--package", "ytmcli-page", "--release", "--target", TARGET]))
-        .with_context(|| format!("if the target is missing, run `rustup target add {TARGET}`"))?;
-    let output = target.join("page");
-    fs::create_dir_all(&output)?;
-    let mut bindings = wasm_bindgen_cli_support::Bindgen::new()
-        .input_path(target.join(TARGET).join("release/ytmcli_page.wasm"))
-        .no_modules(true)?
-        .typescript(false)
-        .generate_output()?;
-    let script = format!("(() => {{\n{}\n{LOADER}}})();\n", bindings.js());
-    // Unchanged files keep their time stamps, so Cargo does not rebuild the engine.
-    write_if_changed(&output.join("page.js"), script.as_bytes())?;
-    write_if_changed(&output.join("page.wasm"), &bindings.wasm_mut().emit_wasm())?;
-    Ok(output)
-}
-
-fn write_if_changed(path: &Path, contents: &[u8]) -> Result<()> {
-    if fs::read(path).ok().as_deref() != Some(contents) {
-        fs::write(path, contents)?;
-    }
     Ok(())
 }
 
