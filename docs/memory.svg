@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 360" width="860" height="360" role="img" aria-labelledby="t d">
+<title id="t">Memory while a song plays</title>
+<desc id="d">ytmcli 0.3.0 (native Rust): 25 MB, YouTube Music Desktop App 2.1.0 (Electron): 575 MB, YouTube Music in a browser (Chromium 156): 591 MB, Pear Desktop 3.12.1 (Electron): 621 MB, ytmcli 0.2.1 (the old one, with Chromium inside): 712 MB.</desc>
+<rect width="860" height="360" rx="12" fill="#1a1033"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace">
+<text x="28" y="40" font-size="19" font-weight="700" fill="#fbeed4">Memory while a song plays</text>
+<text x="28" y="62" font-size="13" fill="#b9a9d6">All processes of each player together. Less is better.</text>
+<text x="300" y="108" font-size="14" font-weight="700" fill="#fbeed4" text-anchor="end">ytmcli 0.3.0</text>
+<text x="300" y="125" font-size="12" fill="#b9a9d6" text-anchor="end">native Rust</text>
+<path d="M316 100h12.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-12.2z" fill="#ff5cab"/>
+<text x="342.2" y="113" font-size="16" font-weight="700" fill="#fbeed4">25 MB</text>
+<text x="300" y="158" font-size="14" font-weight="400" fill="#fbeed4" text-anchor="end">YouTube Music Desktop App 2.1.0</text>
+<text x="300" y="175" font-size="12" fill="#b9a9d6" text-anchor="end">Electron</text>
+<path d="M316 150h367.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-367.5z" fill="#7f6bb8"/>
+<text x="697.5" y="163" font-size="14" font-weight="400" fill="#fbeed4">575 MB</text>
+<text x="300" y="208" font-size="14" font-weight="400" fill="#fbeed4" text-anchor="end">YouTube Music in a browser</text>
+<text x="300" y="225" font-size="12" fill="#b9a9d6" text-anchor="end">Chromium 156</text>
+<path d="M316 200h377.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-377.8z" fill="#7f6bb8"/>
+<text x="707.8" y="213" font-size="14" font-weight="400" fill="#fbeed4">591 MB</text>
+<text x="300" y="258" font-size="14" font-weight="400" fill="#fbeed4" text-anchor="end">Pear Desktop 3.12.1</text>
+<text x="300" y="275" font-size="12" fill="#b9a9d6" text-anchor="end">Electron</text>
+<path d="M316 250h397.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-397.2z" fill="#7f6bb8"/>
+<text x="727.2" y="263" font-size="14" font-weight="400" fill="#fbeed4">621 MB</text>
+<text x="300" y="308" font-size="14" font-weight="400" fill="#fbeed4" text-anchor="end">ytmcli 0.2.1</text>
+<text x="300" y="325" font-size="12" fill="#b9a9d6" text-anchor="end">the old one, with Chromium inside</text>
+<path d="M316 300h456.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-456.0z" fill="#7f6bb8"/>
+<text x="786.0" y="313" font-size="14" font-weight="400" fill="#fbeed4">712 MB</text>
+<path d="M316 92v244" stroke="#4a3a75" stroke-width="1"/>
+</g>
+</svg>

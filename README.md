@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#benchmark">Benchmark</a> ·
   <a href="#use">Use</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#build">Build</a> ·
@@ -77,6 +78,46 @@ ytm uninstall
 It shows what it will remove and asks before it does: the app and its command,
 your settings, the sign-in with its keychain entry if there is one, and the lines for
 the tab key. Your Google account and your playlists stay as they are.
+
+## Benchmark
+
+Many music apps for the desktop bring a whole browser along. ytmcli did that too, up to
+version 0.2.1. Now it plays the music itself, and needs about 20 times less memory.
+
+<p align="center">
+  <img src="docs/memory.svg" alt="Memory while a song plays: ytmcli 0.3.0 25 MB, YouTube Music Desktop App 575 MB, YouTube Music in Chromium 591 MB, Pear Desktop 621 MB, ytmcli 0.2.1 with Chromium inside 712 MB">
+</p>
+
+| | Inside | Memory | Download | Installed |
+| --- | --- | ---: | ---: | ---: |
+| **ytmcli 0.3.0** | native Rust | **25 MB** | **6 MB** | **15 MB** |
+| [YouTube Music Desktop App](https://github.com/ytmdesktop/ytmdesktop) 2.1.0 | Electron | 575 MB | 93 MB | 288 MB |
+| YouTube Music in a browser | Chromium 156 | 591 MB | – | 355 MB |
+| [Pear Desktop](https://github.com/pear-devs/pear-desktop) 3.12.1 | Electron | 621 MB | 111 MB | 321 MB |
+| ytmcli 0.2.1 | Chromium | 712 MB | 152 MB | 337 MB |
+
+This is no contest between equals. The desktop apps show all of YouTube Music, with its
+pictures and videos, and can do things that ytmcli can't. ytmcli 0.2.1 is the closer
+comparison: nearly the same player, but with Chromium inside. Players without a browser,
+such as those that use mpv, were not measured.
+
+<details>
+<summary>How this was measured</summary>
+
+- On 29 December 2026, with the Linux version (arm64) of each player and its usual
+  settings, in Docker with Debian 12, on a Mac with Apple silicon.
+- Without an account and without a graphics card. All of them played the same song. In
+  the desktop apps and the browser, a script started it through their debugging port.
+- The memory is the sum of all processes of a player, where shared memory counts once
+  (PSS). For ytmcli, that is the background player and the open full-screen player.
+- Each number is the median of four or five runs. A run watched the memory for 36 seconds
+  within the first minute of the song, after the adverts if there were any.
+
+Other computers, songs and versions give other numbers. On the same Mac without Docker,
+where macOS counts memory in its own way, ytmcli 0.3.0 needed 21 to 27 MB and ytmcli 0.2.1
+about 450 MB.
+
+</details>
 
 ## How it works
 
@@ -226,8 +267,9 @@ prints the same words.
 
 ### Memory
 
-The background player needs about 30 MB of memory while music plays. It quits by
-itself after 30 minutes without music or an open player.
+The background player needs less than 30 MB of memory while music plays. It quits by
+itself after 30 minutes without music or an open player. The [benchmark](#benchmark)
+compares it with others.
 
 ## Build
 
