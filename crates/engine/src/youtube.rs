@@ -581,40 +581,6 @@ mod live_tests {
 
     #[test]
     #[ignore = "needs the internet"]
-    fn playing_songs() {
-        let Guest(youtube, _) = &Guest::new("songs");
-        let stream = youtube.stream(SONG).unwrap();
-        assert_eq!((stream.format, stream.track.title.as_str()), (None, "Love Again"));
-        check(youtube, &stream, 0);
-        check(youtube, &stream, stream.parts.len() - 1);
-    }
-
-    #[test]
-    #[ignore = "needs the internet"]
-    fn the_better_sound_of_premium() {
-        let guest = Guest::new("codes");
-        let (youtube, member) = (&guest.0, guest.member());
-        for _ in 0..2 {
-            let started = Instant::now();
-            let (stream, sound) = youtube.better_stream(SONG, &member.player).unwrap();
-            println!("{:.1} s for {} kbit/s", started.elapsed().as_secs_f64(), sound.bitrate / 1000);
-            check(youtube, &stream, 0);
-            check(youtube, &stream, 2);
-        }
-        // This is where the servers stop without Premium.
-        assert!(youtube.premium_stream(SONG, &member).is_err());
-    }
-
-    #[test]
-    #[ignore = "needs the internet"]
-    fn the_history() {
-        let Guest(youtube, _) = &Guest::new("history");
-        let answer = youtube.ask("player", watch(SONG, session::now() / (24 * 60 * 60))).unwrap();
-        assert!(parse::history(&answer).is_some());
-    }
-
-    #[test]
-    #[ignore = "needs the internet"]
     fn lyrics_without_timing() {
         let Guest(youtube, _) = &Guest::new("lyrics");
         let song = &youtube.search("daft punk get lucky").unwrap()[0];
@@ -661,5 +627,46 @@ mod live_tests {
         }
         let answer = youtube.ask_once("playlist/get_add_to_playlist", json!({ "videoIds": [SONG] })).unwrap_err();
         assert!(is_clear(&answer), "where a song can go: {answer}");
+    }
+
+    /// YouTube takes data centers for robots when they ask for a song. So GitHub leaves
+    /// these out, and they only mean something on a computer at home.
+    mod at_home {
+        use super::*;
+
+        #[test]
+        #[ignore = "needs the internet"]
+        fn playing_songs() {
+            let Guest(youtube, _) = &Guest::new("songs");
+            let stream = youtube.stream(SONG).unwrap();
+            assert_eq!((stream.format, stream.track.title.as_str()), (None, "Love Again"));
+            check(youtube, &stream, 0);
+            check(youtube, &stream, stream.parts.len() - 1);
+        }
+
+        #[test]
+        #[ignore = "needs the internet"]
+        fn the_better_sound_of_premium() {
+            let guest = Guest::new("codes");
+            let (youtube, member) = (&guest.0, guest.member());
+            for _ in 0..2 {
+                let started = Instant::now();
+                let (stream, sound) = youtube.better_stream(SONG, &member.player).unwrap();
+                println!("{:.1} s for {} kbit/s", started.elapsed().as_secs_f64(), sound.bitrate / 1000);
+                check(youtube, &stream, 0);
+                check(youtube, &stream, 2);
+            }
+            // This is where the servers stop without Premium.
+            assert!(youtube.premium_stream(SONG, &member).is_err());
+        }
+
+        #[test]
+        #[ignore = "needs the internet"]
+        fn the_history() {
+            let Guest(youtube, _) = &Guest::new("history");
+            let answer = youtube.ask("player", watch(SONG, session::now() / (24 * 60 * 60))).unwrap();
+            parse::playable(&answer).unwrap();
+            assert!(parse::history(&answer).is_some());
+        }
     }
 }

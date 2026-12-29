@@ -320,6 +320,8 @@ cargo test -p ytmcli -p ytmcli-engine -- --ignored    # on your computer
 gh workflow run youtube.yml                           # on GitHub's
 ```
 
+- **GitHub can't check whether songs play**, because YouTube takes its computers for
+  robots. The first command does that on yours.
 - **None of this uses an account.** Signing in, whole songs in the sound of Premium and
   real changes to playlists still need a person to try them.
 - **GitHub stops the daily check after 60 days without a commit.** Its page below

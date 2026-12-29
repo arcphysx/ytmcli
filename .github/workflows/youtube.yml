@@ -2,8 +2,11 @@
 # works with them, without an account. They change without telling anybody.
 #
 # When something fails, an issue says what, and it closes itself when everything works
-# again. That needs two failures on two computers each, because YouTube takes some of
-# GitHub's computers for robots now and then.
+# again. That needs two failures on two computers each, so that a short trouble with the
+# network does not count.
+#
+# Playing songs is not checked here. YouTube takes GitHub's computers for robots and
+# refuses. The tests called "at_home" do that, on a computer that YouTube trusts.
 #
 # GitHub stops this after 60 days without a commit. "Enable workflow" on its page below
 # "Actions" starts it again. "Run workflow" there does not wait for the next day.
@@ -54,8 +57,8 @@ jobs:
         run: |
           mkdir result
           ask() {
-            cargo test --locked --no-fail-fast --package ytmcli --package ytmcli-engine -- --ignored 2>&1 |
-              tee result/output
+            cargo test --locked --no-fail-fast --package ytmcli --package ytmcli-engine \
+              -- --ignored --skip at_home 2>&1 | tee result/output
           }
           ask || { sleep "$PAUSE"; ask; } || {
             sed -n 's/^test .*live_tests::\([a-z_]*\) \.\.\. FAILED$/\1/p' result/output | tr _ ' ' > result/failed
@@ -98,8 +101,8 @@ jobs:
               >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ ! -s everywhere ]; then
-            echo 'ytmcli works with YouTube Music and LRCLIB.' >> "$GITHUB_STEP_SUMMARY"
-            [ -z "$issue" ] || gh issue close "$issue" --comment "Everything works again: $RUN"
+            echo 'All that GitHub can check works. Playing songs is not a part of that.' >> "$GITHUB_STEP_SUMMARY"
+            [ -z "$issue" ] || gh issue close "$issue" --comment "This works again: $RUN"
             exit
           fi
 
@@ -119,11 +122,6 @@ jobs:
               echo
               grep -A 3 ' panicked at ' "$output" | cut -c 1-300 | head -n 60 | sed 's/^/    /'
             done
-            if grep -qi 'not a bot' results/*/output; then
-              echo
-              echo 'YouTube may only take the computers of GitHub for robots. Try it on another one:'
-              echo '`cargo test --package ytmcli-engine -- --ignored`'
-            fi
           } > body
           cat body >> "$GITHUB_STEP_SUMMARY"
           echo '::warning::Something is broken. The issue says what.'
