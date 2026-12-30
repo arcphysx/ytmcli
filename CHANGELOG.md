@@ -7,6 +7,8 @@ from before.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-30)
+
 - **Three more players**: a record player, a CD player and a DJ board. `m` or a click on
   the name changes it.
 - **The cover of the album** is on the cassette and on the labels of the records. Point at

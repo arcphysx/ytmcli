@@ -4149,7 +4149,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -4183,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -4206,7 +4206,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -4234,7 +4234,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4242,7 +4242,7 @@ dependencies = [
 
 [[package]]
 name = "ytmcli-signin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "block2",
  "dispatch2",
