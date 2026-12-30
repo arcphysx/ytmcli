@@ -300,6 +300,35 @@ fn the_browser_of_old_versions_goes_with_the_first_start() {
 }
 
 #[test]
+fn people_make_and_choose_themes() {
+    let home = Home::new("themes");
+    let error = |arguments: &[&str]| String::from_utf8(home.run(arguments).stderr).unwrap();
+    assert!(text(&home.run(&["themes"])).contains("► Sunset Drive"));
+    assert!(text(&home.run(&["theme", "nord"])).starts_with("Nord it is."));
+    assert!(text(&home.run(&["themes"])).contains("► Nord"));
+    assert!(error(&["theme", "nothing"]).contains("there is no theme called \"nothing\". There are: Sunset Drive"));
+
+    let answer = text(&home.run(&["themes", "new", "My", "Theme"]));
+    assert!(answer.contains("themes/my-theme.toml") && answer.contains("ytm theme my-theme"));
+    assert!(error(&["themes", "new", "my theme"]).contains("exists already"));
+    assert!(error(&["themes", "new", "★"]).contains("needs a letter"));
+    let checked = home.run(&["themes", "check", "my-theme"]);
+    assert!(!checked.status.success() && String::from_utf8_lossy(&checked.stdout).contains("the author has no name"));
+    let file = home.0.join("themes/my-theme.toml");
+    let theme = fs::read_to_string(&file).unwrap().replace("Your name", "Someone");
+    fs::write(&file, &theme).unwrap();
+    assert!(text(&home.run(&["themes", "check", "my-theme"])).starts_with("My Theme is in order."));
+    assert!(text(&home.run(&["themes", "check", file.to_str().unwrap()])).starts_with("My Theme is in order."));
+    assert!(text(&home.run(&["theme", "my theme"])).starts_with("My Theme it is."));
+    assert!(text(&home.run(&["themes"])).contains("by Someone  (yours)"));
+
+    fs::write(&file, theme.replace("panel = \"#", "panel = \"")).unwrap();
+    assert!(error(&["themes", "check", "my-theme"]).contains("line 8: "));
+    assert!(error(&["themes"]).contains("my-theme.toml is no theme. line 8: "));
+    assert!(error(&["themes", "check", "nowhere"]).contains("there is no theme file"));
+}
+
+#[test]
 fn versions_can_be_asked_for() {
     let home = Home::new("version");
     // The installer and the updater compare this.
@@ -357,7 +386,16 @@ fn uninstalling_removes_what_belongs_to_ytmcli() {
     assert!(!versions.exists());
     assert_eq!(fs::read_to_string(user.join(".zshrc")).unwrap(), "alias a=b\n");
 
+    // Own themes are somebody's work. An empty folder is not.
     fs::remove_file(data.join("mine.txt")).unwrap();
+    assert!(run(&["themes", "new", "My Theme"]).status.success());
+    fs::write(data.join("settings.json"), "{}").unwrap();
+    let done = run(&["uninstall", "--yes"]);
+    assert!(done.status.success() && text(&done).contains("own themes stay in"), "{}", text(&done));
+    assert_eq!((left(&data), left(&data.join("themes")).len()), (vec!["themes".into()], 1));
+    assert!(text(&run(&["uninstall"])).contains("nothing to remove"));
+    fs::remove_dir_all(data.join("themes")).unwrap();
+    fs::create_dir(data.join("themes")).unwrap();
     assert!(run(&["uninstall", "--yes"]).status.success());
     assert!(!data.exists());
     assert!(text(&run(&["uninstall"])).contains("nothing to remove"));

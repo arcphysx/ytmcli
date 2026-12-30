@@ -1,0 +1,23 @@
+#:schema ./schema.json
+name = "Catppuccin Mocha"
+author = "Catppuccin"
+about = "Soft pastels on dark chocolate"
+source = "https://catppuccin.com"
+
+[colors]
+background = "#1e1e2e"
+panel = "#242436"
+line = "#585b70"
+text = "#cdd6f4"
+muted = "#a6adc8"
+accent = "#f5c2e7"
+detail = "#89dceb"
+display = "#fab387"
+good = "#a6e3a1"
+warning = "#f38ba8"
+selection = "#45475a"
+gradient = ["#f9e2af", "#fab387", "#f38ba8", "#cba6f7"]
+
+key = "#f5e0dc"
+ink = "#1e1e2e"
+grid = "#cba6f7"

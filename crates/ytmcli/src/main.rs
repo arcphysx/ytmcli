@@ -3,8 +3,10 @@
 mod app;
 mod browser;
 mod commands;
+mod covers;
 mod ear;
 mod engine;
+mod images;
 mod input;
 mod keychain;
 mod lyrics;
@@ -14,6 +16,7 @@ mod settings;
 mod shell;
 mod songbook;
 mod theme;
+mod themes;
 mod touchbar;
 mod tui;
 mod ui;
@@ -127,17 +130,31 @@ enum Task {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
     },
+    /// Choose the colours of the player by name
+    Theme {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        name: Vec<String>,
+    },
+    /// List the themes, or make your own
+    #[command(args_conflicts_with_subcommands = true)]
+    Themes {
+        #[command(subcommand)]
+        task: Option<ThemeTask>,
+    },
     /// Print what is playing
     Status {
         /// Print JSON, for scripts
         #[arg(long)]
         json: bool,
     },
-    /// Sign in with Google, in a window
+    /// Sign in with Google, in your browser
     Login {
-        /// Use the sign-in of your own browser instead, which you copy from there
+        /// Copy the sign-in from any browser instead
         #[arg(long)]
         paste: bool,
+        /// Use ytmcli's own window, even if there is a browser for this
+        #[arg(long, conflicts_with = "paste")]
+        window: bool,
     },
     /// Sign out and forget the Google account
     Logout,
@@ -152,7 +169,7 @@ enum Task {
         /// Print the rules for this shell instead of setting it up
         shell: Option<Shell>,
     },
-    /// Remove ytmcli and everything it has stored
+    /// Remove ytmcli from this computer
     Uninstall {
         /// Do not ask first
         #[arg(short, long)]
@@ -192,6 +209,24 @@ enum PlaylistTask {
         /// Do not ask first
         #[arg(short, long)]
         yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ThemeTask {
+    /// Start a theme of your own: new "My theme"
+    New {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        name: Vec<String>,
+        /// Who made it, under a name that everyone may see
+        #[arg(long, value_hint = ValueHint::Other)]
+        author: Option<String>,
+    },
+    /// See whether a theme is complete and easy to read
+    Check {
+        /// The name of your theme, or a file
+        #[arg(value_hint = ValueHint::FilePath)]
+        theme: String,
     },
 }
 
@@ -255,8 +290,14 @@ fn run(arguments: Arguments) -> Result<()> {
             PlaylistTask::Delete { name, yes } => commands::delete_playlist(&name.join(" "), yes),
         },
         Task::Playlist { name } => commands::playlist(&name.join(" ")),
+        Task::Theme { name } => themes::choose(&name.join(" ")),
+        Task::Themes { task: None } => themes::list(),
+        Task::Themes { task: Some(ThemeTask::New { name, author }) } => {
+            themes::create(&name.join(" "), author.as_deref())
+        }
+        Task::Themes { task: Some(ThemeTask::Check { theme }) } => themes::check(&theme),
         Task::Status { json } => commands::status(json),
-        Task::Login { paste } => commands::login(paste),
+        Task::Login { paste, window } => commands::login(paste, window),
         Task::Logout => commands::logout(),
         Task::Window => commands::window(),
         Task::Quit => commands::quit(),

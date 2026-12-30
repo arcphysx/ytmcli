@@ -1,0 +1,22 @@
+#:schema ./schema.json
+name = "Pastel Motel"
+author = "Arcphysx"
+about = "A pool at noon, palm trees, and the radio next door"
+
+[colors]
+background = "#1b2140"
+panel = "#242b52"
+line = "#5a6aa8"
+text = "#fdf1fb"
+muted = "#a9b2dd"
+accent = "#ff9ed8"
+detail = "#8ff0e4"
+display = "#ffe08f"
+good = "#9ff2b8"
+warning = "#ffa28f"
+selection = "#4a4590"
+gradient = ["#8ff0e4", "#9fc4ff", "#d5a6ff", "#ff9ed8"]
+
+key = "#f7dff2"
+ink = "#2d2a5c"
+grid = "#8ff0e4"

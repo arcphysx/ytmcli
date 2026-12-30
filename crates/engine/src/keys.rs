@@ -18,7 +18,6 @@ const JUMP: f64 = 1.5;
 #[derive(Clone)]
 struct Shown {
     track: Option<Track>,
-    cover: String,
     is_playing: bool,
     position: f64,
     duration: f64,
@@ -27,16 +26,20 @@ struct Shown {
 }
 
 impl Shown {
-    fn new(player: &Player, cover: &str) -> Self {
+    fn new(player: &Player) -> Self {
         Self {
             track: player.track.clone().filter(|track| !track.title.is_empty()),
-            cover: cover.into(),
             is_playing: player.playing,
             position: player.position,
             duration: player.duration,
             volume: player.volume,
             since: Instant::now(),
         }
+    }
+
+    /// The address of the song's picture.
+    fn cover(&self) -> &str {
+        self.track.as_ref().map(|track| track.cover.as_str()).unwrap_or_default()
     }
 
     fn position(&self) -> f64 {
@@ -48,8 +51,7 @@ impl Shown {
     }
 
     fn is_news(&self, last: &Self) -> bool {
-        let about =
-            |shown: &Self| (shown.track.clone(), shown.cover.clone(), shown.is_playing, shown.duration, shown.volume);
+        let about = |shown: &Self| (shown.track.clone(), shown.is_playing, shown.duration, shown.volume);
         about(self) != about(last) || self.has_jumped(last)
     }
 }

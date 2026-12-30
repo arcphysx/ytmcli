@@ -26,6 +26,19 @@ impl Dots {
         }
     }
 
+    /// Draws the characters that have any dots, on top of a picture. `colors` gives
+    /// their front and their back.
+    pub fn draw_over(&self, buffer: &mut Buffer, colors: impl Fn(u16, u16) -> (Color, Color)) {
+        self.draw(buffer, 0, 0);
+        let columns = (self.width / 2) as usize;
+        for (at, _) in self.cells.iter().enumerate().filter(|(_, (bits, _))| *bits != 0) {
+            let (column, row) = ((at % columns) as u16, (at / columns) as u16);
+            if let Some(cell) = buffer.cell_mut((column, row)) {
+                (cell.fg, cell.bg) = colors(column, row);
+            }
+        }
+    }
+
     /// Draws the characters that have any dots.
     pub fn draw(&self, buffer: &mut Buffer, x: u16, y: u16) {
         let columns = (self.width / 2) as usize;

@@ -1,15 +1,20 @@
 //! Draws the player: a cassette deck from the eighties with a list below it.
 
+mod cassette;
+mod cover;
 mod deck;
 mod dialogs;
 mod dots;
 mod karaoke;
+mod machines;
+mod mosaic;
 mod opening;
-mod pixels;
+pub mod pixels;
 mod playlists;
+mod themes;
 
 use crate::{
-    app::{Action, App, List, Tab, Target, TargetKind, Update},
+    app::{Action, App, List, Overlay, Tab, Target, TargetKind, Update},
     theme::{Theme, mix},
     web,
 };
@@ -40,9 +45,12 @@ const SMALL_LETTERS: [[&str; 3]; 6] = [
     ["█", "█", "▀"],
 ];
 
-pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
+pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
+    let theme = &*app.theme.clone();
     app.targets.clear();
+    app.pictures.clear();
+    app.shows_machine = false;
     let mut canvas = Canvas { buffer: frame.buffer_mut(), theme, app, landing: None };
     canvas.fill(area, theme.background);
     if area.width < 40 || area.height < 12 {
@@ -56,9 +64,16 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     canvas.header(Rect { height: 1, ..area });
     let deck_height = canvas.deck(Rect { y: area.y + 1, height: area.height - 1, ..area });
     let list_top = area.y + 1 + deck_height;
-    canvas.list_panel(Rect { y: list_top, height: area.bottom() - list_top - 1, ..area });
+    let list = Rect { y: list_top, height: area.bottom() - list_top - 1, ..area };
+    // The deck stays in sight, because it shows most of a theme.
+    let has_themes = canvas.app.overlay == Some(Overlay::Themes);
+    if has_themes {
+        canvas.theme_list(list);
+    } else {
+        canvas.list_panel(list);
+    }
     canvas.footer(Rect { y: area.bottom() - 1, height: 1, ..area });
-    if let Some(overlay) = canvas.app.overlay {
+    if let Some(overlay) = canvas.app.overlay.filter(|_| !has_themes) {
         canvas.overlay(area, overlay);
     }
     if let Some((time, gone)) = opening {
@@ -596,7 +611,9 @@ impl Canvas<'_> {
         let play = ("space", if self.app.player.playing { "pause" } else { "play" }, Action::Toggle);
         let add = ("a", "add to playlist", Action::AddToPlaylist { playing: false });
         let is_own = self.app.open.as_ref().is_some_and(|open| open.visibility.is_some());
+        let is_choosing = self.app.overlay == Some(Overlay::Themes);
         let hints: &[(&str, &str, Action)] = match self.app.tab {
+            _ if is_choosing => &[("enter", "keep this theme", Action::KeepTheme), ("esc", "cancel", Action::Close)],
             _ if self.app.editing => &[("enter", "search", Action::Activate), ("esc", "done", Action::Back)],
             Tab::Playlists if self.app.open.is_none() => &[
                 ("enter", "open", Action::Activate),
@@ -626,7 +643,7 @@ impl Canvas<'_> {
             }
             Tab::Search | Tab::Queue => &[("enter", "play", Action::Activate), ("/", "search", Action::EditSearch)],
         };
-        let always: &[(&str, &str, Action)] = match self.app.editing {
+        let always: &[(&str, &str, Action)] = match self.app.editing || is_choosing {
             true => &[],
             false => &[
                 play,
@@ -648,7 +665,7 @@ impl Canvas<'_> {
             let line =
                 Line::from(vec![Span::styled(*key, Style::new().fg(theme.accent).bold()), Span::styled(label, color)]);
             self.text(x, area.y, hint.width, line, Style::new());
-            if !self.app.editing {
+            if !self.app.editing || is_choosing {
                 self.target(hint, TargetKind::Button(*action));
             }
             x = hint.right() + gap;

@@ -189,11 +189,7 @@ impl Shared {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::{
-        parse::{Listing, Song},
-        parts::Part,
-        youtube::Start,
-    };
+    use crate::{parse::Listing, parts::Part, youtube::Start};
     use std::sync::{
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{Receiver, channel},
@@ -218,7 +214,7 @@ pub mod tests {
     }
 
     impl Library for Shelf {
-        fn known(&self, _: &str) -> Option<Song> {
+        fn known(&self, _: &str) -> Option<Track> {
             None
         }
 

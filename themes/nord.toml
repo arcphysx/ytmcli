@@ -1,0 +1,23 @@
+#:schema ./schema.json
+name = "Nord"
+author = "Sven Greb"
+about = "Quiet colours from the far north"
+source = "https://www.nordtheme.com"
+
+[colors]
+background = "#2e3440"
+panel = "#343b49"
+line = "#5e6b83"
+text = "#eceff4"
+muted = "#a5b1c6"
+accent = "#88c0d0"
+detail = "#8fbcbb"
+display = "#ebcb8b"
+good = "#a3be8c"
+warning = "#d08770"
+selection = "#4c566a"
+gradient = ["#8fbcbb", "#88c0d0", "#81a1c1", "#b48ead"]
+
+key = "#d8dee9"
+ink = "#2e3440"
+grid = "#81a1c1"

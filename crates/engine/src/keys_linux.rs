@@ -47,7 +47,7 @@ impl Keys {
     }
 
     pub fn display(&self) -> Display {
-        Display { system: self.display.clone(), shown: Shown::new(&Player::default(), "") }
+        Display { system: self.display.clone(), shown: Shown::new(&Player::default()) }
     }
 
     /// Waits for keys, until the program ends.
@@ -61,7 +61,7 @@ impl Keys {
     }
 
     fn listen(self) -> zbus::Result<()> {
-        let remote = Remote { player: self.player, shown: Shown::new(&Player::default(), "") };
+        let remote = Remote { player: self.player, shown: Shown::new(&Player::default()) };
         let bus = Builder::session()?.serve_at(PATH, App)?.serve_at(PATH, remote)?.name(NAME)?.build()?;
         let remote = bus.object_server().interface::<_, Remote>(PATH)?;
         for shown in self.news {
@@ -73,8 +73,8 @@ impl Keys {
 }
 
 impl Display {
-    pub fn show(&mut self, player: &Player, cover: &str) {
-        let shown = Shown::new(player, cover);
+    pub fn show(&mut self, player: &Player) {
+        let shown = Shown::new(player);
         if shown.is_news(&self.shown) {
             self.shown = shown.clone();
             let _ = self.system.send(shown);
@@ -200,7 +200,7 @@ impl Remote {
         let mut facts = HashMap::from([("mpris:trackid", song_path(&self.shown).into())]);
         if let Some(track) = &self.shown.track {
             facts.insert("mpris:length", ((self.shown.duration * SECOND) as i64).into());
-            facts.insert("mpris:artUrl", self.shown.cover.as_str().into());
+            facts.insert("mpris:artUrl", track.cover.as_str().into());
             facts.insert("xesam:title", track.title.as_str().into());
             facts.insert("xesam:artist", vec![track.artist.as_str()].into());
             facts.insert("xesam:album", track.album.as_str().into());
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn songs_have_names_that_the_bus_accepts() {
-        let shown = |track| Shown::new(&Player { track, ..Player::default() }, "");
+        let shown = |track| Shown::new(&Player { track, ..Player::default() });
         let track = Track { id: "a-_1".into(), title: "T".into(), ..Track::default() };
         assert_eq!(song_path(&shown(Some(track))).as_str(), "/ytmcli/song/612d5f31");
         assert_eq!(song_path(&shown(None)).as_str(), NO_SONG);

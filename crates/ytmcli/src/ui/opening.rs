@@ -156,7 +156,11 @@ impl Canvas<'_> {
     fn landscape(&self, area: Rect, scene: &Scene, time: f64, gone: f64) -> Pixels {
         let theme = self.theme;
         let [top, bottom] = theme.sky.map(light);
-        let (accent, grid, floor) = (light(theme.accent), light(theme.grid), times(light(theme.sky[0]), 0.55));
+        let (accent, grid, floor) = (
+            light(theme.accent),
+            light(theme.grid),
+            times(light(theme.sky[0]), if theme.is_light() { 0.9 } else { 0.55 }),
+        );
         let [yellow, orange, pink, _] = theme.gradient.map(light);
         let Scene { width, height, horizon, sun, .. } = *scene;
         let middle = (width - 1.0) / 2.0;
@@ -346,7 +350,9 @@ impl Canvas<'_> {
             return None;
         }
         let theme = self.theme;
-        let mut write = |x: u16, y: u16, text: &str, color: Color| write(screen, (x, y), text, light(color), strength);
+        let mut write = |x: u16, y: u16, text: &str, color: Color| {
+            write(screen, (x, y), text, (light(color), theme.is_light()), strength)
+        };
         let (below_logo, horizon) = scene.rows();
         let blink = time % 0.9 < 0.6;
         let from_right = |text: &str| (area.right() - 3).saturating_sub(text.width() as u16);
@@ -391,11 +397,11 @@ impl Canvas<'_> {
 }
 
 /// Writes text onto the picture, on a calm strip.
-fn write(screen: &mut Buffer, (x, y): (u16, u16), text: &str, color_of_text: Light, strength: f64) {
+fn write(screen: &mut Buffer, (x, y): (u16, u16), text: &str, (color_of_text, is_dark): (Light, bool), strength: f64) {
     if text.is_empty() {
         return;
     }
-    let back = pixels::calm(screen, Rect { x: x - 1, y, width: text.width() as u16 + 2, height: 1 }, strength);
+    let back = pixels::calm(screen, Rect { x: x - 1, y, width: text.width() as u16 + 2, height: 1 }, strength, is_dark);
     let front = color(between(back, color_of_text, strength));
     for (x, letter) in (x..).zip(text.chars()).filter(|(_, letter)| *letter != ' ') {
         screen[(x, y)].set_char(letter).set_style(Style::new().fg(front).bold());

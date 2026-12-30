@@ -1,0 +1,21 @@
+#:schema ./schema.json
+name = "Green Phosphor"
+author = "Arcphysx"
+about = "The glow of a terminal in a dark machine room"
+
+[colors]
+background = "#04110a"
+panel = "#081a10"
+line = "#1f5c38"
+text = "#a8ffc4"
+muted = "#5cab7b"
+accent = "#39ff88"
+detail = "#7be8b0"
+display = "#c6ff7a"
+good = "#39ff88"
+warning = "#ffd35c"
+selection = "#0f3d24"
+gradient = ["#127a45", "#1fc46b", "#39ff88", "#d8ffb0"]
+
+key = "#8fe0ab"
+ink = "#062012"

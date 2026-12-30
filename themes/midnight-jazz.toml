@@ -1,0 +1,22 @@
+#:schema ./schema.json
+name = "Midnight Jazz"
+author = "Arcphysx"
+about = "Brass and blue smoke in a cellar club"
+
+[colors]
+background = "#0b1220"
+panel = "#111b2e"
+line = "#3a5078"
+text = "#eee6d6"
+muted = "#8fa0bd"
+accent = "#e8b04b"
+detail = "#7fb7e6"
+display = "#f2c879"
+good = "#8ed1a8"
+warning = "#e8836b"
+selection = "#243a61"
+gradient = ["#5b8fd9", "#8fb3d9", "#e8c98a", "#e8a33b"]
+
+key = "#d9cbb0"
+ink = "#16203a"
+grid = "#5b8fd9"

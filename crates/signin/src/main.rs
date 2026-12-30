@@ -11,18 +11,25 @@ mod system;
 
 use std::io::{Write, stdout};
 
-/// Google's sign-in page, which goes on to YouTube Music afterwards.
-const START: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
+/// Where Google's sign-in page leads in the end.
 const END: &str = "music.youtube.com";
+/// What the window says when Google does not let anyone sign in here, which it
+/// decides anew for every computer.
+const REFUSED: &str = "Google refuses this window. Use: ytm login --paste";
 
 fn main() {
-    system::open(START);
+    system::open(ytmcli_protocol::SIGN_IN);
 }
 
 /// Tells the engine that the user can see the window: with an empty line, before
 /// the one with the cookies.
 fn is_open() {
     let _ = writeln!(stdout());
+}
+
+/// Whether this is the page that says so.
+fn is_refusal(address: &str) -> bool {
+    address.contains("/signin/rejected")
 }
 
 /// Picks YouTube's cookies, the way browsers send them. `None` unless they are
@@ -62,5 +69,11 @@ mod tests {
         assert_eq!(session(all("LOGIN_INFO")).as_deref(), Some("SAPISID=x; LOGIN_INFO=x"));
         assert_eq!(session(all("PREF")), None);
         assert_eq!(session([]), None);
+    }
+
+    #[test]
+    fn refusals_have_a_page_of_their_own() {
+        assert!(is_refusal("/v3/signin/rejected"));
+        assert!(!is_refusal("/v3/signin/identifier"));
     }
 }

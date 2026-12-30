@@ -1,37 +1,21 @@
-//! The deck: cassette, display, progress bar and keys.
+//! The deck: the machine with the music, display, progress bar and keys.
 
-use super::{AUTHOR, BARS, Canvas, clock, cut_end, dots::Dots, fit, join, scroll};
+use super::{
+    AUTHOR, BARS, Canvas, clock, cut_end, fit, join,
+    machines::{LARGE, SMALL},
+};
 use crate::{
     app::{Action, TargetKind},
     motion::{BANDS, LOADING},
     theme::mix,
 };
 use ratatui::{
-    buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
-use std::f64::consts::TAU;
 use unicode_width::UnicodeWidthStr;
 use ytmcli_protocol::Repeat;
-
-/// How large the cassette is drawn.
-#[derive(Clone, Copy)]
-struct Size {
-    width: u16,
-    /// The rows that the reels take.
-    reels: u16,
-}
-
-const LARGE: Size = Size { width: 40, reels: 5 };
-const SMALL: Size = Size { width: 30, reels: 3 };
-
-impl Size {
-    fn height(self) -> u16 {
-        self.reels + 4
-    }
-}
 
 impl Canvas<'_> {
     /// Draws the deck at the top of the area and returns its height.
@@ -41,160 +25,47 @@ impl Canvas<'_> {
             (84.., 23..) => Some(SMALL),
             _ => None,
         };
-        let height = size.map_or(7, |size| size.height() + 5);
+        let height = size.map_or(7, |size| size.height + 5);
         let area = Rect { height, ..area };
         let brand = self.style(self.theme.muted).add_modifier(Modifier::DIM);
-        let inner = self.panel(area, Line::styled(" STEREO CASSETTE DECK ", brand));
+        let machine = self.app.settings.machine;
+        // The name changes the machine, and says so.
+        let name = Rect { x: area.x + 1, y: area.y, width: machine.name().len() as u16 + 9, height: 1 };
+        let title = match size {
+            Some(_) if self.is_hovered(name) => {
+                Line::styled(format!(" m ► {} ", machine.next().name()), self.style(self.theme.display))
+            }
+            _ => Line::styled(format!(" STEREO {} ", machine.name()), brand),
+        };
+        let inner = self.panel(area, title);
+        if let Some(size) = size {
+            self.target(name, TargetKind::Button(Action::NextMachine));
+            if !self.app.motion.medium.title.is_empty() {
+                const WIDTH: u16 = 11;
+                let lamp = if self.app.settings.shows_cover { "COVER ●" } else { "COVER ○" };
+                // Above the right edge of the machine, or as close as the name allows.
+                let x = area.x + 2 + (size.width - WIDTH).max(24);
+                self.button(x, area.y, "C", lamp, Action::Cover);
+            }
+        }
         let width = AUTHOR.len() as u16 + 5;
         let x = self.text(area.right() - width - 2, area.y, 1, " ", brand);
         let x = self.credit(x, area.y, "by ", brand);
         self.text(x, area.y, 1, " ", brand);
         let inner = Rect { x: inner.x + 1, width: inner.width - 2, ..inner };
         if let Some(size) = size {
-            self.bay(inner.x, inner.y, size);
+            self.machine(inner.x, inner.y, size);
             let left = size.width + 3;
-            let display = Rect { x: inner.x + left, width: inner.width - left, height: size.height(), ..inner };
+            let display = Rect { x: inner.x + left, width: inner.width - left, height: size.height, ..inner };
             self.display(display, true);
-            self.progress(Rect { y: inner.y + size.height(), height: 1, ..inner });
-            self.keys(Rect { y: inner.y + size.height() + 1, height: 2, ..inner }, true);
+            self.progress(Rect { y: inner.y + size.height, height: 1, ..inner });
+            self.keys(Rect { y: inner.y + size.height + 1, height: 2, ..inner }, true);
         } else {
             self.display(inner, false);
             self.progress(Rect { y: inner.y + 3, height: 1, ..inner });
             self.keys(Rect { y: inner.y + 4, height: 1, ..inner }, false);
         }
         height
-    }
-
-    // ---- Cassette ----
-
-    /// The place for the cassette. A new one pushes the old one out.
-    fn bay(&mut self, x: u16, y: u16, size: Size) {
-        let motion = &self.app.motion;
-        let share = motion.share(motion.loaded, LOADING);
-        // Fast at first, then it settles.
-        let place = 1.0 - (1.0 - share).powi(3);
-        let shift = ((f64::from(size.width) + 2.0) * (1.0 - place)).round() as i32;
-        let (label, old_label) = (motion.label.clone(), motion.old_label.clone());
-        if shift > 0 {
-            let old = self.cassette(old_label.as_deref().unwrap_or_default(), size, false);
-            self.slide_in(&old, x, y, shift - i32::from(size.width) - 2);
-        }
-        // It flashes when it clicks into place.
-        let clicks = share < 1.0 && place > 0.985;
-        let new = self.cassette(&label, size, clicks);
-        self.slide_in(&new, x, y, shift);
-    }
-
-    /// Copies the part of a drawing that is inside the bay.
-    fn slide_in(&mut self, drawing: &Buffer, x: u16, y: u16, shift: i32) {
-        let area = drawing.area;
-        for (row, column) in (0..area.height).flat_map(|row| (0..area.width).map(move |column| (row, column))) {
-            let to = i32::from(column) + shift;
-            if (0..i32::from(area.width)).contains(&to)
-                && let Some(cell) = self.buffer.cell_mut((x + to as u16, y + row))
-            {
-                *cell = drawing[(column, row)].clone();
-            }
-        }
-    }
-
-    fn cassette(&self, title: &str, size: Size, flash: bool) -> Buffer {
-        let theme = self.theme;
-        let width = size.width;
-        let mut drawing = Buffer::empty(Rect::new(0, 0, width, size.height()));
-        drawing.set_style(drawing.area, Style::new().bg(theme.panel));
-        let mut write = |x: u16, y: u16, text: &str, style: Style| {
-            drawing.set_stringn(x, y, text, usize::from(width - x), style);
-        };
-        let wall = usize::from(width) - 2;
-        if title.is_empty() {
-            let edge = self.style(theme.line);
-            write(0, 0, &format!("╭{}╮", "╌".repeat(wall)), edge);
-            for row in 1..size.height() - 1 {
-                write(0, row, &format!("╎{}╎", " ".repeat(wall)), edge);
-            }
-            write(0, size.height() - 1, &format!("╰{}╯", "╌".repeat(wall)), edge);
-            let hint = format!("{:^wall$}", "INSERT MUSIC");
-            write(1, size.height() / 2, &hint, self.style(theme.muted));
-            return drawing;
-        }
-
-        let shell = self.style(if flash { theme.text } else { theme.muted });
-        let paper = Style::new().fg(theme.ink).bg(theme.key);
-        write(0, 0, &format!("╭{}╮", "─".repeat(wall)), shell);
-        for row in 1..size.height() - 1 {
-            write(0, row, &format!("│{}│", " ".repeat(wall)), shell);
-        }
-        let foot = "▔".repeat(wall - 10);
-        write(0, size.height() - 1, &format!("╰────╱{foot}╲────╯"), shell);
-        let label = scroll(title, width - 8, if self.app.player.playing { self.app.time() } else { 0.0 });
-        write(2, 1, &format!(" A {label} "), paper.bold());
-        for at in 0..width - 4 {
-            write(2 + at, 2, "▄", paper.fg(theme.blend(f64::from(at) / f64::from(width - 5))));
-        }
-        self.draw_reels(&mut drawing, size);
-        drawing
-    }
-
-    /// The two reels, the tape between them, and how it winds from one to the other.
-    fn draw_reels(&self, drawing: &mut Buffer, size: Size) {
-        let theme = self.theme;
-        let (columns, rows) = (size.width - 4, size.reels);
-        // Characters have one colour, so tape and reels are drawn one after the other.
-        let (mut tape, mut metal) = (Dots::new(columns, rows), Dots::new(columns, rows));
-        let radius = f64::from(rows) * 2.0;
-        let hub = radius * 0.34;
-        let middle = radius - 0.5;
-        let (left, right) = (middle + 2.0, f64::from(tape.width) - radius - 2.5);
-        let progress = self.app.progress();
-        let turns = self.app.motion.reels;
-
-        // The tape runs along the bottom and carries a pattern with it.
-        let shift = (turns[1] * 24.0) as i32;
-        for x in left as i32..=right as i32 {
-            let is_lit = (x - shift).rem_euclid(8) < 5;
-            tape.set(x, tape.height - 1, if is_lit { theme.muted } else { theme.line });
-        }
-        for (center, turn, fullness) in [(left, turns[0], 1.0 - progress), (right, turns[1], progress)] {
-            // The same length of tape takes less room the further out it is.
-            let full = radius - 1.5;
-            let edge = (hub * hub + (full * full - hub * hub) * fullness).sqrt();
-            // Small reels have no room for dots between the spokes, so a tint has to do.
-            let tint = rows < LARGE.reels;
-            for (column, row) in (0..rows).flat_map(|row| (0..columns).map(move |column| (column, row))) {
-                let (dx, dy) = (f64::from(column) * 2.0 + 0.5 - center, f64::from(row) * 4.0 + 1.5 - middle);
-                if tint
-                    && dx.hypot(dy) < edge
-                    && let Some(cell) = drawing.cell_mut((2 + column, 3 + row))
-                {
-                    cell.set_bg(mix(theme.panel, theme.line, 0.55));
-                }
-            }
-            let (width, height) = (tape.width, tape.height);
-            for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
-                let (dx, dy) = (f64::from(x) - center, f64::from(y) - middle);
-                let distance = dx.hypot(dy);
-                if distance > radius {
-                    continue;
-                }
-                let angle = (dy.atan2(dx) / TAU - turn).rem_euclid(1.0 / 3.0) * 3.0;
-                let from_spoke = angle.min(1.0 - angle) * TAU / 3.0 * distance;
-                let is_rim = distance > radius - 1.0;
-                let is_hub = (hub * 0.45..hub).contains(&distance);
-                if is_rim || is_hub || (from_spoke < 0.8 && distance > hub) {
-                    metal.set(x, y, theme.text);
-                } else if !tint && distance > hub && distance < edge {
-                    tape.set(x, y, theme.line);
-                }
-            }
-        }
-        tape.draw(drawing, 2, 3);
-        metal.draw(drawing, 2, 3);
-        let print = Style::new().fg(theme.muted).add_modifier(Modifier::DIM);
-        for (row, text) in ["STEREO", "TYPE II"].into_iter().enumerate() {
-            let x = (size.width - text.len() as u16) / 2;
-            drawing.set_string(x, 2 + rows / 2 + row as u16, text, print);
-        }
     }
 
     // ---- Display ----
@@ -223,7 +94,7 @@ impl Canvas<'_> {
                 let name = if track.title.is_empty() { "Loading…" } else { &track.title };
                 (name.to_owned(), join(&track.artist, &track.album))
             }
-            None => ("No tape inserted".into(), "Press / and search for a song".into()),
+            None => ("Nothing inserted".into(), "Press / and search for a song".into()),
         };
         // A new song lights up like a sign that was just switched on.
         let light = 0.2 + 0.8 * self.app.motion.share(self.app.motion.loaded, LOADING);

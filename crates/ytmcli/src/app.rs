@@ -4,12 +4,15 @@
 mod playlists;
 
 use crate::{
+    covers::{Cover, Covers},
+    images::{Picture, Way},
     input::Input,
     keychain,
     lyrics::{self, Song, Words},
-    motion::Motion,
+    motion::{Medium, Motion},
     settings::{Settings, Updates},
     songbook::{Search, Songbook},
+    theme::{FIRST, Theme, Themes},
     web,
 };
 use playlists::{Desk, Undo, Wish};
@@ -17,7 +20,11 @@ use ratatui::{
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Position, Rect},
 };
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
 use ytmcli_protocol::{
     Command, EngineMessage, Player, Playlist, Queue, Reply, Response, Session, Track, Visibility, clean_text,
 };
@@ -36,6 +43,10 @@ const OPENING: Duration = Duration::from_millis(2900);
 const CLOSING: Duration = Duration::from_millis(1000);
 /// The same for those who are in a hurry.
 const SKIPPING: Duration = Duration::from_millis(500);
+/// For how long a mouse that doesn't move still points at something.
+const MOUSE_REST: Duration = Duration::from_secs(15);
+/// How often a theme that someone is working on is read again.
+const THEME_CHECK: Duration = Duration::from_millis(900);
 const UPDATE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long "Later" lasts, in seconds.
 const LATER: u64 = 24 * 60 * 60;
@@ -120,6 +131,14 @@ pub enum Action {
     NextUpdates,
     /// Whether the opening plays from now on.
     Opening,
+    /// Whether covers are sharp, where the terminal can do that.
+    SharpCovers,
+    /// Puts another machine on the deck.
+    NextMachine,
+    /// Whether the cover stays in front of the machine.
+    Cover,
+    Themes,
+    KeepTheme,
     /// Shows what there is to know about a new version.
     Update,
     Install,
@@ -157,6 +176,8 @@ pub enum Overlay {
         sign_in: bool,
     },
     Settings,
+    /// Takes the place of the lists. The chosen theme is already in use.
+    Themes,
     Update,
     /// Where to put a song.
     AddTo,
@@ -186,6 +207,8 @@ pub enum Update {
 pub enum Job {
     SaveSettings,
     FindLyrics(Song),
+    /// Gets the cover with this address.
+    FindCover(String),
     CheckForUpdate,
     Install(String),
     /// Replaces the engine by one that knows nothing, not even an account.
@@ -201,6 +224,7 @@ pub enum News {
         /// Every timing that LRCLIB has for it.
         result: Result<Vec<Words>, String>,
     },
+    Cover(String, Arc<Cover>),
     Newest(Result<Option<String>, String>),
     Downloaded(u8),
     Installed(Result<String, String>),
@@ -323,6 +347,18 @@ pub struct App {
     pub songbook: Songbook,
 
     pub settings: Settings,
+    pub themes: Themes,
+    pub theme: Rc<Theme>,
+    themes_read: Instant,
+    /// The names of the files, while the user chooses one.
+    pub theme_list: List<String>,
+    pub covers: Covers,
+    /// How this terminal shows real pictures, if it can.
+    pub images: Option<Way>,
+    /// Filled in while drawing.
+    pub pictures: Vec<Picture>,
+    /// Whether the window is large enough for the machine. Filled in while drawing.
+    pub shows_machine: bool,
     pub motion: Motion,
     pub overlay: Option<Overlay>,
     overlay_since: Instant,
@@ -338,6 +374,11 @@ pub struct App {
     wants_newest: bool,
 
     pub mouse: Option<Position>,
+    mouse_moved: Instant,
+    /// The user has sent the cover away while the mouse points at it.
+    hides_cover: bool,
+    /// The cover is only there because of the mouse.
+    peeks_at_cover: bool,
     last_key: Option<Instant>,
     /// Filled in while drawing.
     pub targets: Vec<Target>,
@@ -355,7 +396,8 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(now: Instant, settings: Settings, can_update: bool) -> Self {
+    pub fn new(now: Instant, settings: Settings, themes: Themes, can_update: bool) -> Self {
+        let theme = themes.find(&settings.theme);
         Self {
             now,
             started: now,
@@ -383,6 +425,14 @@ impl App {
             unsaved: Vec::new(),
             songbook: Songbook::default(),
             settings,
+            themes,
+            theme,
+            themes_read: now,
+            theme_list: List::default(),
+            covers: Covers::default(),
+            images: None,
+            pictures: Vec::new(),
+            shows_machine: false,
             motion: Motion::new(now),
             overlay: None,
             overlay_since: now,
@@ -393,6 +443,9 @@ impl App {
             asks_for_update: false,
             wants_newest: false,
             mouse: None,
+            mouse_moved: now,
+            hides_cover: false,
+            peeks_at_cover: false,
             last_key: None,
             targets: Vec::new(),
             list_height: 1,
@@ -414,6 +467,8 @@ impl App {
         self.advance_opening();
         self.motion.advance(now, self.player.playing, self.progress());
         self.songbook.follow(self.position());
+        self.jobs.extend(self.covers.take_orders().into_iter().map(Job::FindCover));
+        self.read_themes();
         if self.next_check.is_some_and(|at| at <= now) && self.settings.updates != Updates::Off {
             self.next_check = Some(now + UPDATE_CHECK);
             if self.update == Update::None {
@@ -498,6 +553,7 @@ impl App {
             || self.busy().is_some()
             || self.session == Session::Loading
             || self.notice().is_some()
+            || self.covers.is_waiting()
             || self.asks_for_update
             || matches!(self.update, Update::Installing { .. })
             || (self.tab == Tab::Lyrics && (self.songbook.search == Search::Waiting || self.motion.lyrics_move))
@@ -538,7 +594,7 @@ impl App {
         self.clear_desk();
         self.input.clear();
         self.songbook.turn_to("");
-        self.motion.load("");
+        self.motion.load(Medium::default());
         self.motion.turn_page();
         self.outbox.clear();
         self.purposes.clear();
@@ -552,11 +608,7 @@ impl App {
             EngineMessage::Player(player) => {
                 self.player = player;
                 self.player_since = self.now;
-                let title = self.player.track.as_ref().map_or("", |track| match track.title.as_str() {
-                    "" => "Loading…",
-                    title => title,
-                });
-                self.motion.load(title);
+                self.motion.load(self.player.track.as_ref().map(medium).unwrap_or_default());
                 self.load_lyrics();
             }
             EngineMessage::Queue(Queue { tracks, current }) => {
@@ -612,8 +664,17 @@ impl App {
                 self.overlay = None;
             }
         }
+        match (before, session) {
+            (Session::WindowOpen, Session::SignedOut) => {
+                self.warn("Nobody has signed in. Press i to try again, or see `ytm login --help` for other ways.");
+            }
+            (Session::SignedOut, Session::WindowOpen) => {
+                self.tell("Sign in inside the new window. It closes by itself, within half a minute.");
+            }
+            _ => {}
+        }
         if session == Session::SignedOut && std::mem::take(&mut self.signs_in) {
-            self.send(Command::SignIn, Purpose::Other);
+            self.send(Command::SignIn { in_own_window: false }, Purpose::Other);
         }
         self.load_playlists();
     }
@@ -723,6 +784,7 @@ impl App {
                 self.songbook.problem = result.err().map(|reason| clean_text(&reason));
                 self.send(Command::Lyrics(song.clone()), Purpose::Lyrics(song));
             }
+            News::Cover(address, cover) => self.covers.arrived(&address, cover),
             News::Newest(result) => self.newest(result),
             News::Downloaded(share) => {
                 if let Update::Installing { percent, .. } = &mut self.update {
@@ -868,6 +930,9 @@ impl App {
             KeyCode::Char('o') => Action::AskSignOut,
             KeyCode::Char('w') => Action::ShowPage(web::MUSIC),
             KeyCode::Char('u') => Action::Update,
+            KeyCode::Char('m') => Action::NextMachine,
+            KeyCode::Char('C') => Action::Cover,
+            KeyCode::Char('t') => Action::Themes,
             KeyCode::Char(',') => Action::Settings,
             KeyCode::Char('?') => Action::Help,
             KeyCode::Char('q') => Action::Quit,
@@ -880,15 +945,21 @@ impl App {
     }
 
     /// The buttons of an overlay, in the order that the arrow keys visit them.
-    pub fn choices(&self, overlay: Overlay) -> &'static [Action] {
-        match (overlay, &self.update) {
+    pub fn choices(&self, overlay: Overlay) -> Vec<Action> {
+        let choices: &[Action] = match (overlay, &self.update) {
             (Overlay::Help, _) => &[],
             (Overlay::SignOut, _) => &[Action::SignOut, Action::Close],
             (Overlay::Keychain { .. }, _) => {
                 &[Action::KeepSignIn { in_keychain: false }, Action::KeepSignIn { in_keychain: true }, Action::Close]
             }
-            (Overlay::Settings, _) if self.has_keychain => &[Action::NextUpdates, Action::Opening, Action::AskKeychain],
-            (Overlay::Settings, _) => &[Action::NextUpdates, Action::Opening],
+            (Overlay::Settings, _) => {
+                let mut rows = vec![Action::NextMachine, Action::Themes];
+                rows.extend(self.images.map(|_| Action::SharpCovers));
+                rows.extend([Action::NextUpdates, Action::Opening]);
+                rows.extend(self.has_keychain.then_some(Action::AskKeychain));
+                return rows;
+            }
+            (Overlay::Themes, _) => &[],
             (Overlay::Update, Update::Installing { .. }) => &[Action::Close],
             (Overlay::Update, _) => &[Action::Install, Action::Later, Action::AlwaysInstall],
             (Overlay::AddTo, _) => &[Action::NewPlaylist, Action::Close],
@@ -902,7 +973,8 @@ impl App {
                 Action::Close,
             ],
             (Overlay::Delete, _) => &[Action::Delete, Action::Close],
-        }
+        };
+        choices.to_vec()
     }
 
     fn open_overlay(&mut self, overlay: Overlay) {
@@ -933,6 +1005,12 @@ impl App {
             }
             (Overlay::AddTo, KeyCode::Char('c')) => self.act(Action::NewPlaylist),
             (Overlay::AddTo, _) if let Some(by) = self.step_of(code) => self.act(Action::Move(by)),
+            (Overlay::Themes, _) if let Some(by) = self.step_of(code) => self.act(Action::Move(by)),
+            (Overlay::Themes, KeyCode::Enter) => self.act(Action::KeepTheme),
+            (Overlay::Themes, KeyCode::Char('m')) => self.act(Action::NextMachine),
+            (Overlay::Themes, KeyCode::Char('C')) => self.act(Action::Cover),
+            (Overlay::Themes, KeyCode::Char(' ')) => self.act(Action::Toggle),
+            (Overlay::Themes, KeyCode::Char('t')) => self.act(Action::Close),
             (Overlay::Playlist, KeyCode::Char('1')) => self.act(Action::ShowTo(Visibility::Private)),
             (Overlay::Playlist, KeyCode::Char('2')) => self.act(Action::ShowTo(Visibility::Unlisted)),
             (Overlay::Playlist, KeyCode::Char('3')) => self.act(Action::ShowTo(Visibility::Public)),
@@ -950,6 +1028,9 @@ impl App {
             (Overlay::SignOut, KeyCode::Char('y')) => self.act(Action::SignOut),
             (Overlay::Settings, KeyCode::Char('u')) => self.act(Action::NextUpdates),
             (Overlay::Settings, KeyCode::Char('o')) => self.act(Action::Opening),
+            (Overlay::Settings, KeyCode::Char('m')) => self.act(Action::NextMachine),
+            (Overlay::Settings, KeyCode::Char('t')) => self.act(Action::Themes),
+            (Overlay::Settings, KeyCode::Char('c')) if self.images.is_some() => self.act(Action::SharpCovers),
             (Overlay::Settings, KeyCode::Char('k')) if self.has_keychain => self.act(Action::AskKeychain),
             (Overlay::Keychain { .. }, KeyCode::Char('1')) => self.act(Action::KeepSignIn { in_keychain: false }),
             (Overlay::Keychain { .. }, KeyCode::Char('2')) => self.act(Action::KeepSignIn { in_keychain: true }),
@@ -1003,7 +1084,7 @@ impl App {
 
     fn mouse(&mut self, mouse: MouseEvent) {
         let at = Position::new(mouse.column, mouse.row);
-        self.mouse = Some(at);
+        (self.mouse, self.mouse_moved) = (Some(at), self.now);
         let target = self.targets.iter().rev().find(|target| target.area.contains(at)).copied();
         if matches!(mouse.kind, MouseEventKind::Down(_)) && target.is_none() && self.skip_opening() {
             return;
@@ -1022,6 +1103,11 @@ impl App {
                 TargetKind::Progress => self.act(Action::SeekTo((share(area) * self.player.duration).floor())),
                 TargetKind::Volume => self.act(Action::SetVolume((share(area) * 100.0).round() as u8)),
                 TargetKind::Row(row) if self.overlay == Some(Overlay::AddTo) => self.act(Action::PutInto(row)),
+                TargetKind::Row(row) if self.overlay == Some(Overlay::Themes) => {
+                    // A second click keeps it.
+                    let again = self.theme_list.selected == row;
+                    self.act(if again { Action::KeepTheme } else { Action::Select(row) });
+                }
                 TargetKind::Row(row) => {
                     let again = self
                         .last_click
@@ -1085,6 +1171,7 @@ impl App {
             Action::Shuffle => simple(self, Command::Shuffle),
             Action::Repeat => simple(self, Command::Repeat),
             Action::Show(tab) => {
+                self.leave_themes();
                 if tab != self.tab {
                     self.motion.turn_page();
                 }
@@ -1097,6 +1184,7 @@ impl App {
                 self.load_lyrics();
             }
             Action::EditSearch => {
+                self.leave_themes();
                 self.tab = Tab::Search;
                 self.editing = true;
                 self.input.end();
@@ -1138,7 +1226,7 @@ impl App {
                 self.tell("You are signed in. Press o to sign out.");
             }
             Action::SignIn if self.has_keychain && self.session == Session::SignedOut => self.ask_keychain(true),
-            Action::SignIn => simple(self, Command::SignIn),
+            Action::SignIn => simple(self, Command::SignIn { in_own_window: false }),
             Action::AskKeychain => self.ask_keychain(self.is_signed_in()),
             Action::KeepSignIn { in_keychain } => {
                 let sign_in = self.overlay.take() == Some(Overlay::Keychain { sign_in: true });
@@ -1148,7 +1236,7 @@ impl App {
                     self.jobs.extend([Job::SaveSettings, Job::StartOver]);
                     self.tell("Preparing the new place for your sign-in…");
                 } else if sign_in && self.session == Session::SignedOut {
-                    simple(self, Command::SignIn);
+                    simple(self, Command::SignIn { in_own_window: false });
                 }
             }
             Action::AskSignOut if self.session == Session::SignedOut => {
@@ -1177,6 +1265,42 @@ impl App {
                 self.settings.skip_opening = !self.settings.skip_opening;
                 self.jobs.push(Job::SaveSettings);
             }
+            Action::SharpCovers => {
+                self.settings.coarse_covers = !self.settings.coarse_covers;
+                self.jobs.push(Job::SaveSettings);
+            }
+            Action::NextMachine => {
+                self.settings.machine = self.settings.machine.next();
+                // Whoever wants another machine wants to see it.
+                (self.settings.shows_cover, self.hides_cover) = (false, true);
+                if self.motion.cover_share() < 1.0 {
+                    self.motion.swap();
+                }
+                self.jobs.push(Job::SaveSettings);
+                if !self.shows_machine {
+                    self.tell(format!("The {} needs a larger window to show up.", self.settings.machine.name()));
+                }
+            }
+            Action::Cover if self.motion.medium.title.is_empty() => {
+                self.tell("There is no cover without a song. Press / to find one.");
+            }
+            Action::Cover => {
+                self.settings.shows_cover = !self.settings.shows_cover;
+                self.hides_cover = !self.settings.shows_cover;
+                self.jobs.push(Job::SaveSettings);
+                if !self.shows_machine {
+                    self.tell("The cover needs a larger window to show up.");
+                }
+            }
+            Action::Themes => self.show_themes(),
+            Action::KeepTheme => {
+                if let Some(theme) = self.theme_list.selection() {
+                    self.settings.theme = theme.clone();
+                    self.jobs.push(Job::SaveSettings);
+                    self.tell(format!("{} it is.", self.theme.name));
+                }
+                self.overlay = None;
+            }
             Action::Update => self.show_update(),
             Action::Install => {
                 self.install();
@@ -1196,10 +1320,94 @@ impl App {
                 };
                 self.jobs.push(Job::SaveSettings);
             }
-            Action::Close => self.overlay = None,
+            Action::Close => {
+                self.leave_themes();
+                self.overlay = None;
+            }
             Action::Quit => self.exit = Some(Exit::Quit),
             Action::Detach => self.exit = Some(Exit::Detach),
         }
+    }
+
+    // ---- Themes ----
+
+    fn show_themes(&mut self) {
+        self.reload_themes();
+        self.open_overlay(Overlay::Themes);
+        self.editing = false;
+        if let Some((file, problem)) = self.themes.broken.first() {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            self.warn(clean_text(&format!("{name} is no theme. {problem}")));
+        }
+    }
+
+    /// Goes back to the theme from before.
+    fn leave_themes(&mut self) {
+        if self.overlay == Some(Overlay::Themes) {
+            self.overlay = None;
+            self.theme = self.themes.find(&self.settings.theme);
+        }
+    }
+
+    /// Uses the theme that is selected in the list.
+    fn try_theme(&mut self) {
+        if let Some(id) = self.theme_list.selection() {
+            self.theme = self.themes.find(id);
+        }
+    }
+
+    fn reload_themes(&mut self) {
+        self.themes.reload();
+        let selected = match self.overlay {
+            Some(Overlay::Themes) => self.theme_list.selection().cloned().unwrap_or_default(),
+            _ => self.settings.theme.clone(),
+        };
+        self.theme_list.items = self.themes.entries.iter().map(|entry| entry.id.clone()).collect();
+        self.theme_list.jump(self.themes.position(&selected), self.list_height);
+        // With a mistake in its file, a theme stays as it was.
+        if self.themes.position(&selected) > 0 || selected.is_empty() || selected == FIRST {
+            self.theme = self.themes.find(&selected);
+        }
+    }
+
+    /// Whether someone may be working on a theme of their own right now.
+    /// Whether the cover belongs in front of the machine, which is at this place.
+    pub fn wants_cover(&mut self, place: Rect) -> bool {
+        let is_free = self.opening.is_none() && matches!(self.overlay, None | Some(Overlay::Themes));
+        let is_over = is_free && self.mouse.is_some_and(|mouse| place.contains(mouse));
+        self.hides_cover &= is_over;
+        // Nobody says when the mouse has left the window.
+        let is_there = is_over && self.now.duration_since(self.mouse_moved) < MOUSE_REST;
+        self.peeks_at_cover = is_there && !self.hides_cover && !self.settings.shows_cover;
+        !self.motion.medium.title.is_empty() && (self.settings.shows_cover || self.peeks_at_cover)
+    }
+
+    /// Whether something may change soon without anyone doing anything here.
+    pub fn is_watchful(&self) -> bool {
+        self.peeks_at_cover || self.watches_themes()
+    }
+
+    pub fn watches_themes(&self) -> bool {
+        self.overlay == Some(Overlay::Themes) || self.themes.is_own(&self.settings.theme)
+    }
+
+    fn read_themes(&mut self) {
+        if !self.watches_themes() || self.now.duration_since(self.themes_read) < THEME_CHECK {
+            return;
+        }
+        self.themes_read = self.now;
+        if self.themes.are_outdated() {
+            self.reload_themes();
+            if let Some((file, problem)) = self.themes.broken.first() {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                self.warn(clean_text(&format!("{name}: {problem}")));
+            }
+        }
+    }
+
+    /// What plays after the current song.
+    pub fn up_next(&self) -> Option<Medium> {
+        self.queue.items.get(self.current? + 1).map(medium)
     }
 
     fn ask_keychain(&mut self, sign_in: bool) {
@@ -1293,6 +1501,10 @@ impl App {
         if self.overlay == Some(Overlay::AddTo) {
             return self.desk.choices.as_mut().map_or((), |choices| act(choices));
         }
+        if self.overlay == Some(Overlay::Themes) {
+            act(&mut self.theme_list);
+            return self.try_theme();
+        }
         match (self.tab, &mut self.open, &mut self.playlists) {
             (Tab::Search, ..) => act(&mut self.results),
             (Tab::Queue, ..) => act(&mut self.queue),
@@ -1302,6 +1514,12 @@ impl App {
             (Tab::Lyrics, ..) => act(&mut self.songbook),
         }
     }
+}
+
+/// What the machine on the deck needs to know about a song.
+fn medium(track: &Track) -> Medium {
+    let title = if track.title.is_empty() { "Loading…" } else { &track.title };
+    Medium { title: title.into(), cover: track.cover.clone() }
 }
 
 impl Purpose {
@@ -1354,9 +1572,8 @@ impl Movable for Songbook {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::lyrics::Line;
-    use crate::{theme::THEMES, ui};
-    use ratatui::{Terminal, backend::TestBackend};
+    use crate::{covers::tests::quarters, lyrics::Line, motion::LOADING, settings::Machine, ui};
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
     use ytmcli_protocol::Lyrics;
 
     pub fn track(id: &str, title: &str) -> Track {
@@ -1391,7 +1608,7 @@ pub mod tests {
 
     impl Stage {
         pub fn new(width: u16, height: u16) -> Self {
-            let mut app = App::new(Instant::now(), Settings::default(), false);
+            let mut app = App::new(Instant::now(), Settings::default(), Themes::built_in(), false);
             app.has_keychain = false;
             app.engine_message(EngineMessage::Session(Session::SignedOut));
             Self { app, terminal: Terminal::new(TestBackend::new(width, height)).unwrap(), last_id: 0 }
@@ -1423,7 +1640,7 @@ pub mod tests {
         }
 
         pub fn screen(&mut self) -> String {
-            self.terminal.draw(|frame| ui::draw(frame, &mut self.app, &THEMES[0])).unwrap();
+            self.terminal.draw(|frame| ui::draw(frame, &mut self.app)).unwrap();
             self.terminal.backend().to_string()
         }
 
@@ -1526,7 +1743,7 @@ pub mod tests {
         assert_eq!(stage.click("PAUSE"), [Command::Toggle]);
         assert_eq!(stage.click("NEXT ►►"), [Command::Next]);
         assert_eq!(stage.click("◄◄ BACK"), [Command::Previous]);
-        assert_eq!(stage.click("SIGN IN"), [Command::SignIn]);
+        assert_eq!(stage.click("SIGN IN"), [Command::SignIn { in_own_window: false }]);
         assert_eq!(stage.click("2 QUEUE"), []);
         assert_eq!(stage.app.tab, Tab::Queue);
         // The progress bar runs from the first to the last column of the deck.
@@ -1607,15 +1824,266 @@ pub mod tests {
         assert!(!stage.screen().contains("nothing is playing"));
     }
 
+    /// A stage with a song that has a cover, which is there already.
+    fn with_cover(width: u16, height: u16) -> Stage {
+        let mut stage = Stage::new(width, height);
+        let mut tracks = songs(3);
+        tracks[0].cover = "a".into();
+        tracks[1].cover = "b".into();
+        let player = Player { track: Some(tracks[0].clone()), ..playing() };
+        stage.app.engine_message(EngineMessage::Queue(Queue { tracks, current: Some(0) }));
+        stage.app.engine_message(EngineMessage::Player(player));
+        stage.app.editing = false;
+        stage.wait(LOADING);
+        stage.screen();
+        stage.wait(Duration::ZERO);
+        stage.app.news(News::Cover("a".into(), quarters().into()));
+        stage
+    }
+
+    #[test]
+    fn a_click_on_its_name_changes_the_player() {
+        let mut stage = Stage::with_results(1);
+        stage.click("STEREO CASSETTE DECK");
+        assert_eq!(stage.app.settings.machine, Machine::Record);
+        // The mouse still points at it.
+        assert!(stage.screen().contains("m ► CD PLAYER"));
+        stage.app.mouse = None;
+        for name in ["CD PLAYER", "DJ BOARD", "CASSETTE DECK"] {
+            stage.typed("m");
+            assert!(stage.screen().contains(&format!("STEREO {name}")), "{name}");
+        }
+        assert_eq!(stage.app.jobs, vec![Job::SaveSettings; 4]);
+        assert!(stage.app.notice().is_none());
+
+        let mut small = Stage::new(60, 16);
+        small.app.editing = false;
+        small.screen();
+        small.typed("m");
+        assert!(small.screen().contains("The RECORD PLAYER needs a larger window"));
+    }
+
+    /// Longer than the cover needs to come or to go.
+    const TURN: Duration = Duration::from_millis(600);
+
+    fn point_at(stage: &mut Stage, column: u16, row: u16) {
+        let modifiers = KeyModifiers::NONE;
+        stage.app.terminal_event(Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column, row, modifiers }));
+        stage.screen();
+    }
+
+    #[test]
+    fn the_cover_only_comes_when_someone_wants_it() {
+        let mut stage = with_cover(100, 30);
+        let share = |stage: &mut Stage| {
+            stage.screen();
+            stage.wait(TURN);
+            stage.screen();
+            stage.app.motion.cover_share()
+        };
+        assert_eq!(share(&mut stage), 0.0);
+        point_at(&mut stage, 10, 5);
+        assert_eq!(share(&mut stage), 1.0);
+        point_at(&mut stage, 60, 5);
+        assert_eq!(share(&mut stage), 0.0);
+        // Nobody hears about a mouse that has left the window.
+        point_at(&mut stage, 10, 5);
+        assert!(share(&mut stage) == 1.0 && stage.app.is_watchful());
+        stage.wait(MOUSE_REST);
+        assert_eq!(share(&mut stage), 0.0);
+        assert!(!stage.app.is_watchful() && stage.app.jobs.iter().all(|job| *job != Job::SaveSettings));
+
+        // The button keeps it there, and another click sends it away.
+        stage.click("COVER ○");
+        assert!(share(&mut stage) == 1.0 && stage.app.settings.shows_cover);
+        stage.click("COVER ●");
+        assert!(share(&mut stage) == 0.0 && !stage.app.settings.shows_cover);
+        stage.typed("C");
+        assert_eq!(share(&mut stage), 1.0);
+        // So does a click on the picture, although the mouse is still there.
+        point_at(&mut stage, 10, 5);
+        stage.app.act(Action::Cover);
+        assert_eq!(share(&mut stage), 0.0);
+        point_at(&mut stage, 60, 5);
+        point_at(&mut stage, 10, 5);
+        assert_eq!(share(&mut stage), 1.0);
+        // Another machine shows itself first.
+        stage.typed("m");
+        assert_eq!(share(&mut stage), 0.0);
+
+        let mut empty = Stage::with_results(1);
+        assert!(!empty.screen().contains("COVER"));
+        empty.typed("C");
+        assert!(empty.screen().contains("no cover without a song") && !empty.app.settings.shows_cover);
+        let mut small = with_cover(60, 16);
+        small.typed("C");
+        assert!(small.screen().contains("The cover needs a larger window"));
+    }
+
+    #[test]
+    fn nothing_jumps_while_the_cover_comes_and_goes() {
+        const FRAME: Duration = Duration::from_millis(16);
+        for machine in Machine::ALL {
+            let mut stage = with_cover(100, 40);
+            stage.app.settings.machine = machine;
+            let mut shares = Vec::new();
+            // The mouse leaves again before the cover is there.
+            for (column, frames) in [(20, 12), (70, 5), (20, 40), (70, 40)] {
+                point_at(&mut stage, column, 6);
+                for _ in 0..frames {
+                    stage.wait(FRAME);
+                    stage.screen();
+                    shares.push(stage.app.motion.cover_share());
+                }
+                assert!(frames < 40 || !stage.app.motion.is_gliding());
+            }
+            let largest = shares.windows(2).map(|pair| (pair[0] - pair[1]).abs()).fold(0.0, f64::max);
+            assert!(largest < 0.05, "{machine:?}: {largest}");
+            assert!((shares.last(), shares[56]) == (Some(&0.0), 1.0), "{machine:?}");
+        }
+    }
+
+    #[test]
+    fn no_letters_stay_behind_the_cover() {
+        for (width, height) in [(84, 24), (100, 40)] {
+            for machine in Machine::ALL {
+                let mut stage = with_cover(width, height);
+                stage.app.settings.machine = machine;
+                let place = Rect { x: 2, y: 2, width: if height == 40 { 40 } else { 30 }, height: 7 };
+                let has_letters = |stage: &mut Stage| {
+                    stage.screen();
+                    let buffer = stage.terminal.backend().buffer();
+                    let is_block = |character: char| character == ' ' || ('\u{2580}'..='\u{259f}').contains(&character);
+                    place.positions().any(|at| !buffer[at].symbol().chars().all(is_block))
+                };
+                assert_eq!(has_letters(&mut stage), [Machine::Cassette, Machine::Decks].contains(&machine));
+                point_at(&mut stage, 20, 6);
+                stage.wait(TURN);
+                // Terminals with a minimum contrast would show them again.
+                assert!(!has_letters(&mut stage), "{machine:?}");
+            }
+        }
+    }
+
+    /// The cassette shows the cover without being asked.
+    #[test]
+    fn the_cover_is_printed_on_the_cassette() {
+        let mut stage = with_cover(100, 40);
+        stage.screen();
+        stage.wait(TURN);
+        stage.screen();
+        let buffer = stage.terminal.backend().buffer();
+        // Left and right of the window, in its upper and its lower half.
+        let colors = [(6, 5), (36, 5), (6, 8), (36, 8)].map(|place| buffer[place].bg);
+        let expected = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)];
+        assert_eq!(colors, expected.map(|(red, green, blue)| Color::Rgb(red, green, blue)));
+    }
+
+    #[test]
+    fn the_cover_only_turns_where_something_turns() {
+        // Halfway, its four colours are where they belong: red, green, blue and white.
+        for machine in [Machine::Cassette, Machine::Disc] {
+            let mut stage = with_cover(100, 40);
+            stage.app.settings.machine = machine;
+            stage.screen();
+            stage.wait(TURN);
+            stage.app.motion.disc = 7.3;
+            point_at(&mut stage, 20, 6);
+            stage.wait(Duration::from_millis(300));
+            stage.screen();
+            let buffer = stage.terminal.backend().buffer();
+            let colors = [(20, 5), (24, 5), (20, 8), (24, 8)].map(|place| buffer[place].bg);
+            let expected = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)];
+            assert_eq!(colors, expected.map(|(red, green, blue)| Color::Rgb(red, green, blue)), "{machine:?}");
+        }
+    }
+
+    #[test]
+    fn covers_are_only_fetched_where_they_can_be_seen() {
+        let orders = |stage: &Stage| {
+            let is_order = |job: &&Job| matches!(job, Job::FindCover(_));
+            stage.app.jobs.iter().filter(is_order).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(orders(&with_cover(70, 30)), []);
+        // The next one comes early, so that it is there when its song begins.
+        assert_eq!(orders(&with_cover(100, 30)), ["a", "b"].map(|cover| Job::FindCover(cover.into())));
+    }
+
+    #[test]
+    fn sharp_covers_step_back_behind_dialogs() {
+        let mut stage = with_cover(100, 30);
+        stage.typed("C");
+        for (way, place) in [(None, None), (Some(Way::Iterm), Some((10, 2))), (Some(Way::Kitty), Some((0, 0)))] {
+            stage.app.images = way;
+            stage.screen();
+            stage.wait(TURN);
+            let screen = stage.screen();
+            let area = stage.app.pictures.first().map(|picture| picture.area);
+            assert_eq!(area, place.map(|(x, y)| Rect::new(x, y, 14, 7)), "{way:?}");
+            assert_eq!(screen.contains('\u{10EEEE}'), way == Some(Way::Kitty));
+            stage.typed(",");
+            assert!(!stage.screen().contains('\u{10EEEE}') && stage.app.pictures.is_empty());
+            stage.press(KeyCode::Esc);
+        }
+        // Those who like the blocks better can have them.
+        stage.typed(",c");
+        stage.press(KeyCode::Esc);
+        stage.screen();
+        assert!(stage.app.settings.coarse_covers && stage.app.pictures.is_empty());
+    }
+
+    #[test]
+    fn themes_can_be_tried_before_one_is_kept() {
+        let mut stage = Stage::with_results(3);
+        let theme = |stage: &Stage| stage.app.theme.name.clone();
+        let names: Vec<_> = stage.app.themes.entries.iter().map(|entry| entry.theme.name.clone()).collect();
+        stage.typed("t");
+        assert!(stage.screen().contains("by Arcphysx") && stage.screen().contains("keep this theme"));
+        stage.typed("jj");
+        assert_eq!(theme(&stage), names[2]);
+        stage.press(KeyCode::Esc);
+        assert_eq!((theme(&stage), stage.app.settings.theme.as_str()), (names[0].clone(), ""));
+
+        stage.typed("t");
+        stage.click(&names[3]);
+        assert_eq!(theme(&stage), names[3]);
+        assert!(stage.app.jobs.is_empty());
+        stage.click(&names[3]);
+        assert_eq!((stage.app.overlay, stage.app.jobs.clone()), (None, vec![Job::SaveSettings]));
+        assert_eq!(stage.app.themes.find(&stage.app.settings.theme).name, names[3]);
+
+        // Another tab closes the list and brings the kept one back.
+        stage.typed(",t");
+        assert_eq!(theme(&stage), names[3]);
+        stage.typed("g");
+        assert_eq!(theme(&stage), names[0]);
+        stage.click("QUEUE");
+        assert_eq!((stage.app.overlay, stage.app.tab, theme(&stage)), (None, Tab::Queue, names[3].clone()));
+    }
+
+    #[test]
+    fn the_sign_in_says_what_to_do() {
+        let mut stage = Stage::new(100, 30);
+        stage.app.engine_message(EngineMessage::Session(Session::WindowOpen));
+        assert!(stage.screen().contains("Sign in inside the new window. It closes by itself"));
+        stage.app.engine_message(EngineMessage::Session(Session::SignedOut));
+        assert!(stage.screen().contains("Nobody has signed in. Press i to try again"));
+        stage.app.engine_message(EngineMessage::Session(Session::WindowOpen));
+        stage.sign_in(false);
+        assert!(!stage.screen().contains("Nobody has signed in"));
+    }
+
     #[test]
     fn every_window_size_can_be_drawn() {
-        for (width, height) in [(1, 1), (39, 11), (40, 12), (41, 13), (60, 16), (83, 24), (84, 24), (84, 23), (200, 60)]
-        {
+        let sizes = [(1, 1), (39, 11), (40, 12), (41, 13), (60, 16), (83, 24), (84, 24), (84, 23), (96, 35), (200, 60)];
+        let machines = Machine::ALL.into_iter().cycle();
+        for ((width, height), machine) in sizes.into_iter().zip(machines) {
             for session in
                 [Session::Loading, Session::SignedOut, Session::SignedIn { premium: true }, Session::WindowOpen]
             {
                 let mut stage = Stage::new(width, height);
                 stage.app.engine_message(EngineMessage::Session(session));
+                stage.app.settings.machine = machine;
                 let long = "とても長い曲名 ".repeat(20);
                 stage.app.engine_message(EngineMessage::Player(Player { track: Some(track("a", &long)), ..playing() }));
                 stage.app.input.insert(&long);
@@ -1632,6 +2100,7 @@ pub mod tests {
                         Some(Overlay::Help),
                         Some(Overlay::SignOut),
                         Some(Overlay::Settings),
+                        Some(Overlay::Themes),
                         Some(Overlay::Update),
                     ] {
                         stage.app.overlay = overlay;
@@ -1639,6 +2108,37 @@ pub mod tests {
                         stage.screen();
                     }
                     stage.app.overlay = None;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_player_can_be_drawn_at_any_moment() {
+        for (width, height) in [(84, 24), (100, 40)] {
+            for machine in Machine::ALL {
+                for (way, is_covered) in
+                    [(None, false), (None, true), (Some(Way::Kitty), true), (Some(Way::Iterm), true)]
+                {
+                    let mut stage = with_cover(width, height);
+                    (stage.app.settings.machine, stage.app.images) = (machine, way);
+                    stage.app.settings.shows_cover = is_covered;
+                    for number in [1, 2] {
+                        let track = stage.app.queue.items[number].clone();
+                        let player = Player { track: Some(track), position: 179.0, ..playing() };
+                        stage.app.engine_message(EngineMessage::Player(player));
+                        for _ in 0..30 {
+                            stage.app.engine_message(EngineMessage::Levels(vec![100; 16]));
+                            stage.wait(Duration::from_millis(50));
+                            stage.screen();
+                            let is_inside =
+                                |picture: &Picture| picture.area.right() <= width && picture.area.bottom() <= height;
+                            assert!(stage.app.pictures.iter().all(is_inside));
+                        }
+                    }
+                    stage.app.disconnected();
+                    stage.wait(Duration::from_millis(50));
+                    stage.screen();
                 }
             }
         }
@@ -1874,7 +2374,7 @@ pub mod tests {
         assert!(stage.screen().contains("u UPDATE"));
         // The next start stays quiet, but the button is there.
         let settings = stage.app.settings.clone();
-        stage.app = App::new(Instant::now(), settings, true);
+        stage.app = App::new(Instant::now(), settings, Themes::built_in(), true);
         stage.app.news(News::Newest(Ok(Some("9.9.9".into()))));
         stage.wait(Duration::from_secs(5));
         assert!(stage.app.overlay.is_none() && stage.screen().contains("u UPDATE"));
@@ -1923,7 +2423,7 @@ pub mod tests {
         assert_eq!(stage.typed("i"), []);
         let screen = stage.screen();
         assert!(screen.contains("▸ 1 Private folder") && screen.contains("RECOMMENDED"), "{screen}");
-        assert_eq!(stage.press(KeyCode::Enter), [Command::SignIn]);
+        assert_eq!(stage.press(KeyCode::Enter), [Command::SignIn { in_own_window: false }]);
         assert!(stage.app.overlay.is_none() && stage.app.exit.is_none() && stage.app.jobs.is_empty());
 
         // The other place needs another engine, which then signs in.
@@ -1974,7 +2474,7 @@ pub mod tests {
         session(&mut stage, Session::Loading);
         assert_eq!(stage.sent(), []);
         session(&mut stage, Session::SignedOut);
-        assert_eq!(stage.sent(), [Command::SignIn]);
+        assert_eq!(stage.sent(), [Command::SignIn { in_own_window: false }]);
         session(&mut stage, Session::WindowOpen);
         session(&mut stage, Session::SignedOut);
         assert_eq!(stage.sent(), []);
@@ -2010,8 +2510,7 @@ pub mod tests {
     fn settings_change_by_key_and_by_mouse() {
         let mut stage = Stage::with_results(1);
         stage.app.can_update = true;
-        stage.typed(",");
-        stage.press(KeyCode::Enter);
+        stage.typed(",u");
         assert_eq!(stage.app.settings.updates, Updates::Automatic);
         stage.click("Opening animation");
         assert!(stage.app.settings.skip_opening);

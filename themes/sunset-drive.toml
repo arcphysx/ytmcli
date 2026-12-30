@@ -1,0 +1,27 @@
+#:schema ./schema.json
+name = "Sunset Drive"
+author = "Arcphysx"
+about = "Neon lights on a warm evening in 1985"
+
+[colors]
+background = "#1a1033"
+panel = "#22143f"
+line = "#5f4594"
+text = "#fbeed4"
+muted = "#a594cb"
+accent = "#ff5cab"
+detail = "#4fdfe8"
+display = "#ffb84a"
+good = "#7df0a0"
+warning = "#ff8570"
+selection = "#4d2780"
+gradient = ["#ffd166", "#ff8a4c", "#ff4fa3", "#8a5cff"]
+
+hover = "#331d5e"
+key = "#eadcbc"
+key_hover = "#fff6df"
+key_shadow = "#94805f"
+ink = "#2b1a4d"
+gold = ["#ffe9a3", "#f0a830"]
+sky = ["#160c2e", "#3d1a5c"]
+grid = "#d24bd6"

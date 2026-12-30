@@ -1,0 +1,23 @@
+#:schema ./schema.json
+name = "Gruvbox"
+author = "Pavel Pertsev"
+about = "Warm and worn, like an old amplifier"
+source = "https://github.com/morhetz/gruvbox"
+
+[colors]
+background = "#1d2021"
+panel = "#282828"
+line = "#665c54"
+text = "#ebdbb2"
+muted = "#a89984"
+accent = "#fe8019"
+detail = "#8ec07c"
+display = "#fabd2f"
+good = "#b8bb26"
+warning = "#fb4934"
+selection = "#504945"
+gradient = ["#b8bb26", "#fabd2f", "#fe8019", "#d3869b"]
+
+key = "#ebdbb2"
+ink = "#282828"
+grid = "#fe8019"

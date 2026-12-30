@@ -1,0 +1,23 @@
+#:schema ./schema.json
+name = "Paper Label"
+author = "Arcphysx"
+about = "Ink on a cassette inlay, for bright rooms"
+
+[colors]
+background = "#f3ead7"
+panel = "#fbf5e8"
+line = "#c4b393"
+text = "#33291c"
+muted = "#7a6a50"
+accent = "#c2352b"
+detail = "#1f6f78"
+display = "#a85a00"
+good = "#2f7d3b"
+warning = "#b5441d"
+selection = "#ecd3a0"
+gradient = ["#e0a100", "#dd6b20", "#c2352b", "#6b3fa0"]
+
+key = "#3d3326"
+ink = "#fbf5e8"
+gold = ["#8a5a00", "#a36c08"]
+sky = ["#f3ead7", "#f0cfa8"]

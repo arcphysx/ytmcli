@@ -8,12 +8,15 @@ pub mod paths;
 
 /// Raised whenever a message changes shape, so that a running engine from an
 /// older build is replaced instead of misunderstood.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// What the engine calls itself on the internet, and its sign-in window as well:
 /// Google would distrust a session that changes its browser.
 pub const SAFARI: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) \
                           Version/26.0 Safari/605.1.15";
+
+/// Google's sign-in page, which goes on to YouTube Music afterwards.
+pub const SIGN_IN: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
 
 /// How the sign-in window ends when the system blocks the sandbox around web pages.
 pub const NO_SANDBOX: i32 = 126;
@@ -32,6 +35,9 @@ pub struct Track {
     /// Length as YouTube Music prints it, such as `3:34`.
     #[serde(deserialize_with = "clean")]
     pub length: String,
+    /// The address of its picture.
+    #[serde(default, deserialize_with = "clean", skip_serializing_if = "String::is_empty")]
+    pub cover: String,
     /// Whether the user likes it. `None` until YouTube Music has said so.
     #[serde(default)]
     pub liked: Option<bool>,
@@ -209,8 +215,11 @@ pub enum Command {
     Change(Change),
     /// Turns [`EngineMessage::Levels`] on or off for this connection.
     Meter(bool),
-    /// Opens a window with Google's sign-in page.
-    SignIn,
+    /// Opens Google's sign-in page, in a browser that is on this computer.
+    SignIn {
+        /// Without a browser for that, this is what happens anyway.
+        in_own_window: bool,
+    },
     /// Signs in with the cookies of a browser where the user already is.
     SignInWith(String),
     Quit,

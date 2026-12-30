@@ -93,15 +93,16 @@ fn halves(cell: &Cell) -> [Light; 2] {
     [light(if cell.symbol() == "▀" { cell.fg } else { cell.bg }), light(cell.bg)]
 }
 
-/// Makes a strip of the picture dark and even, so that text on it is easy to
-/// read. With a `share` below 1, some of the picture stays. Returns the new colour.
-pub fn calm(buffer: &mut Buffer, strip: Rect, share: f64) -> Light {
+/// Makes a strip of the picture even, and light or dark, so that text on it is easy
+/// to read. With a `share` below 1, some of the picture stays. Returns the new colour.
+pub fn calm(buffer: &mut Buffer, strip: Rect, share: f64, is_light: bool) -> Light {
     let strip = strip.intersection(buffer.area);
     let sum = strip.positions().fold([0.0; 3], |sum, place| {
         let [upper, lower] = halves(&buffer[place]);
         plus(sum, between(upper, lower, 0.5))
     });
-    let back = times(sum, 0.6 / f64::from(strip.area().max(1)));
+    let average = times(sum, 1.0 / f64::from(strip.area().max(1)));
+    let back = if is_light { between(average, [1.0; 3], 0.75) } else { times(average, 0.6) };
     for place in strip.positions() {
         let [upper, lower] = halves(&buffer[place]).map(|pixel| color(between(pixel, back, share)));
         buffer[place].set_char('▀').set_fg(upper).set_bg(lower);

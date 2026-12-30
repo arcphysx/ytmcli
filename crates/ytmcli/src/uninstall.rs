@@ -4,6 +4,7 @@ use crate::{browser, engine, keychain, shell, update};
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
+    ffi::OsString,
     fs::{self, File},
     io::{IsTerminal, Write, stdin, stdout},
     path::{Path, PathBuf},
@@ -47,6 +48,7 @@ pub fn uninstall(is_sure: bool) -> Result<()> {
     let versions = update::Installation::find().map_or_else(|| user.join(".local/lib/ytmcli"), |found| found.folder);
     let traces = find(&user, &own, &versions)?;
     let is_installed = own.starts_with(&versions);
+    let themes = paths::themes()?;
     if traces.is_empty() {
         println!("There is nothing to remove.");
     } else {
@@ -57,6 +59,9 @@ pub fn uninstall(is_sure: bool) -> Result<()> {
             println!("  {name:width$}  {}", trace.about);
         }
         println!("\nYour Google account, your playlists and your music stay as they are.");
+        if !contents(&themes).is_empty() {
+            println!("Your own themes stay in {}.", shell::shorten(&themes, &user));
+        }
         if !is_sure && !confirm()? {
             println!("Nothing was removed.");
             return Ok(());
@@ -97,7 +102,9 @@ fn find(user: &Path, own: &Path, versions: &Path) -> Result<Vec<Trace>> {
         }
     }
     let home = paths::home()?;
-    if home.exists() {
+    // Nothing but own themes is what an earlier `ytm uninstall` has left.
+    let is_done = contents(&home) == ["themes"] && !contents(&home.join("themes")).is_empty();
+    if home.exists() && !is_done {
         add(Place::Home(home), "your settings and your Google sign-in");
     }
     let cache = paths::cache()?;
@@ -121,6 +128,11 @@ fn find(user: &Path, own: &Path, versions: &Path) -> Result<Vec<Trace>> {
         add(Place::Versions(versions.into()), "the app");
     }
     Ok(traces)
+}
+
+/// What a folder holds. Nothing, if it can't be read.
+fn contents(folder: &Path) -> Vec<OsString> {
+    fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.file_name()).collect()
 }
 
 /// Whether the installer has made this folder.
@@ -180,11 +192,15 @@ impl Place {
                     if path.is_dir() { engine::remove_folder(path)? } else { fs::remove_file(path)? }
                 }
             }
-            Self::Home(path) => remove_known(path, |name| {
-                let folders = ["account", "cache", "browser"];
-                let files = ["browser.log", "engine.log", "engine.sock", "volume"];
-                folders.contains(&name) || files.contains(&name) || name.starts_with("settings.")
-            })?,
+            Self::Home(path) => {
+                // Goes only if it is empty: themes are the work of whoever made them.
+                let _ = fs::remove_dir(path.join("themes"));
+                remove_known(path, |name| {
+                    let folders = ["account", "cache", "browser"];
+                    let files = ["browser.log", "engine.log", "engine.sock", "volume"];
+                    folders.contains(&name) || files.contains(&name) || name.starts_with("settings.")
+                })?
+            }
             Self::Versions(path) => remove_known(path, |name| {
                 let is_version = name.parse::<update::Version>().is_ok();
                 is_version || [".lock", ".new", ".link", "current"].contains(&name) || name.starts_with(".install.")

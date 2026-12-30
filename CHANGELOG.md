@@ -7,6 +7,21 @@ from before.
 
 ## Unreleased
 
+- **Three more players**: a record player, a CD player and a DJ board. `m` or a click on
+  the name changes it.
+- **The cover of the album** is on the cassette and on the labels of the records. Point at
+  the player with the mouse to see all of it, and press `C` or click to keep it there. It
+  is a sharp picture in Ghostty, Kitty, iTerm2 and WezTerm, and made of coloured blocks in
+  other terminals.
+- **Themes.** `t` shows ten of them, five new ones in the style of ytmcli and well-known
+  ones such as Dracula, Nord, Gruvbox and Catppuccin. A theme is one small file, so
+  everybody can make one with `ytm themes new` and share it.
+- **The sign-in works for more people.** Google refused ytmcli's own window for some
+  accounts, because "this browser or app may not be secure". The sign-in now opens in
+  Brave, Chrome, Edge, Chromium or Vivaldi if you have one of them. `ytm login --window`
+  still uses the window.
+- The settings fit on smaller screens.
+
 ## 0.3.0 (2026-12-29)
 
 - ytmcli plays the music itself now, and no longer has a browser inside. It downloads

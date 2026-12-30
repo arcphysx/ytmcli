@@ -34,6 +34,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSImage",
     "NSResponder",
     "NSRunningApplication",
+    "NSWorkspace",
     "objc2-core-foundation",
     "std",
 ] }
@@ -42,6 +43,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSData",
     "NSDictionary",
     "NSString",
+    "NSURL",
     "NSValue",
     "std",
 ] }

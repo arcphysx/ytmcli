@@ -5,18 +5,10 @@ use crate::{codes::Codes, parts::Format};
 use serde_json::Value;
 use ytmcli_protocol::{Choice, Lyrics, Playlist, Track, Visibility};
 
-/// A song, with what only the engine needs to know about it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Song {
-    pub track: Track,
-    /// The address of its picture.
-    pub cover: String,
-}
-
 /// Part of a queue, as YouTube Music puts it together.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
-    pub songs: Vec<Song>,
+    pub songs: Vec<Track>,
     pub current: usize,
     /// What to ask for to get the songs after these.
     pub more: Option<String>,
@@ -30,7 +22,7 @@ pub struct Shelf {
     pub title: String,
     /// `None` unless the playlist is the user's own.
     pub visibility: Option<Visibility>,
-    pub songs: Vec<Song>,
+    pub songs: Vec<Track>,
     pub more: Option<String>,
 }
 
@@ -176,9 +168,16 @@ pub fn home(page: &str) -> Option<Visitor> {
 
 // ---- Songs ----
 
+/// The address of the largest version of a picture.
+fn picture(place: Option<&Value>) -> String {
+    let sizes = place.map(|place| find_all(place, "thumbnails")).unwrap_or_default();
+    let largest = sizes.first().and_then(|sizes| sizes.as_array()?.last());
+    largest.map(|picture| string(picture, "/url")).unwrap_or_default()
+}
+
 /// The texts beside a title: `Artist & Artist • Album • 3:34`. Only the album
 /// can be told apart by its link; what else is there depends on the list.
-fn details(id: String, title: String, runs: &[&Value], picture: Option<&Value>) -> Song {
+fn details(id: String, title: String, runs: &[&Value], cover: Option<&Value>) -> Track {
     let word = |run: &&Value| run.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
     let artist = runs.iter().map(word).take_while(|text| text.trim() != "•").collect();
     let is_album = |run: &&&Value| {
@@ -187,9 +186,7 @@ fn details(id: String, title: String, runs: &[&Value], picture: Option<&Value>) 
     };
     let length = runs.iter().map(word).find(|text| is_length(text)).unwrap_or_default();
     let album = runs.iter().find(is_album).map(word).unwrap_or_default();
-    let pictures = picture.map(|picture| find_all(picture, "thumbnails")).unwrap_or_default();
-    let cover = pictures.first().and_then(|sizes| Some(string(sizes.as_array()?.last()?, "/url"))).unwrap_or_default();
-    Song { track: Track { id, title, artist, album, length, ..Track::default() }, cover }
+    Track { id, title, artist, album, length, cover: picture(cover), ..Track::default() }
 }
 
 /// Whether the user likes the song in this row, if it says so.
@@ -204,7 +201,7 @@ fn liked(row: &Value) -> Option<bool> {
 }
 
 /// A row of a queue.
-fn queue_song(row: &Value) -> Option<(Song, bool)> {
+fn queue_song(row: &Value) -> Option<(Track, bool)> {
     // A song with a video version comes wrapped together with it.
     let wrapped = "/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer";
     let row = row.get("playlistPanelVideoRenderer").or_else(|| row.pointer(wrapped))?;
@@ -215,9 +212,9 @@ fn queue_song(row: &Value) -> Option<(Song, bool)> {
     let runs: Vec<_> =
         ["/longBylineText/runs", "/lengthText/runs"].iter().flat_map(|at| list(row.pointer(at))).collect();
     let mut song = details(id, text(row.get("title")), &runs, row.get("thumbnail"));
-    song.track.liked = liked(row);
+    song.liked = liked(row);
     let is_current = row.get("selected").and_then(Value::as_bool).unwrap_or_default();
-    (!song.track.id.is_empty()).then_some((song, is_current))
+    (!song.id.is_empty()).then_some((song, is_current))
 }
 
 /// Reads a queue, or the next part of one. `None` if YouTube Music made none.
@@ -248,7 +245,7 @@ fn entry(row: &Value, is_own: bool) -> String {
 }
 
 /// A row of a search or playlist.
-fn row_song(row: &Value, is_own: bool) -> Option<Song> {
+fn row_song(row: &Value, is_own: bool) -> Option<Track> {
     let row = row.get("musicResponsiveListItemRenderer")?;
     // Songs that can't be played have no ID.
     let id = row.pointer("/playlistItemData/videoId")?.as_str()?;
@@ -263,17 +260,17 @@ fn row_song(row: &Value, is_own: bool) -> Option<Song> {
         runs.push(&end);
     }
     let mut song = details(id.into(), title, &runs, row.get("thumbnail"));
-    (song.track.liked, song.track.entry) = (liked(row), entry(row, is_own));
+    (song.liked, song.entry) = (liked(row), entry(row, is_own));
     Some(song)
 }
 
-fn shelf_songs(rows: &[Value], is_own: bool) -> (Vec<Song>, Option<String>) {
+fn shelf_songs(rows: &[Value], is_own: bool) -> (Vec<Track>, Option<String>) {
     let more = rows.iter().filter_map(|row| row.get("continuationItemRenderer"));
     let more = more.flat_map(|row| find_all(row, "token")).filter_map(Value::as_str).map(Into::into).next();
     (rows.iter().filter_map(|row| row_song(row, is_own)).collect(), more)
 }
 
-pub fn search(answer: &Value) -> Vec<Song> {
+pub fn search(answer: &Value) -> Vec<Track> {
     let shelves = find_all(answer, "musicShelfRenderer");
     shelves.iter().flat_map(|shelf| shelf_songs(list(shelf.get("contents")), false).0).collect()
 }
@@ -299,7 +296,7 @@ fn visibility(name: &str) -> Visibility {
 }
 
 /// Reads more songs of a long playlist, and what to ask for to get those after them.
-pub fn more_playlist(answer: &Value, is_own: bool) -> (Vec<Song>, Option<String>) {
+pub fn more_playlist(answer: &Value, is_own: bool) -> (Vec<Track>, Option<String>) {
     shelf_songs(list(find_all(answer, "continuationItems").into_iter().next()), is_own)
 }
 
@@ -395,6 +392,7 @@ pub fn playable(answer: &Value) -> Result<Playable, String> {
             title: string(answer, "/videoDetails/title"),
             artist: string(answer, "/videoDetails/author").trim_end_matches(" - Topic").into(),
             length: length(total),
+            cover: picture(answer.pointer("/videoDetails/thumbnail")),
             ..Track::default()
         },
     })
@@ -537,7 +535,7 @@ mod tests {
             "isInfinite": true,
         } }] });
         let listing = listing(&answer).unwrap();
-        assert_eq!(listing.songs.iter().map(|song| song.track.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(listing.songs.iter().map(|song| song.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
         assert_eq!((listing.current, listing.more.as_deref(), listing.is_endless), (1, Some("go on"), true));
         let track = Track {
             id: "a".into(),
@@ -545,9 +543,10 @@ mod tests {
             artist: "Elephante & SABAI".into(),
             album: "Love Again".into(),
             length: "3:21".into(),
+            cover: "large".into(),
             ..Track::default()
         };
-        assert_eq!(listing.songs[0], Song { track, cover: "large".into() });
+        assert_eq!(listing.songs[0], track);
         assert_eq!(super::listing(&json!({ "contents": {} })), None);
     }
 
@@ -580,7 +579,7 @@ mod tests {
         ]);
         let song = row(Some("a"), &[json!([{ "text": "Get Lucky" }]), about, json!([{ "text": "1.9B plays" }])], "");
         let songs = search(&json!({ "x": [{ "musicShelfRenderer": { "contents": [song] } }] }));
-        let track = &songs[0].track;
+        let track = &songs[0];
         assert_eq!((track.title.as_str(), track.artist.as_str()), ("Get Lucky", "Daft Punk & Nile Rodgers"));
         assert_eq!((track.album.as_str(), track.length.as_str()), ("Random Access Memories", "6:10"));
     }
@@ -603,10 +602,10 @@ mod tests {
         let Shelf { title, visibility, songs, more } = playlist(&answer).unwrap();
         assert_eq!(visibility, None);
         assert_eq!((title.as_str(), songs.len(), more.as_deref()), ("The Hits", 2, Some("rest")));
-        let track = &songs[0].track;
+        let track = &songs[0];
         assert_eq!((track.artist.as_str(), track.album.as_str()), ("Prince", "Sign o' the Times"));
         assert_eq!(track.length, "8:42");
-        assert_eq!((songs[1].track.artist.as_str(), songs[1].track.album.as_str()), ("Someone", ""));
+        assert_eq!((songs[1].artist.as_str(), songs[1].album.as_str()), ("Someone", ""));
         let rest = json!({ "onResponseReceivedActions": [{ "appendContinuationItemsAction": {
             "continuationItems": [row(Some("c"), &columns, "3:00")] } }] });
         assert_eq!(more_playlist(&rest, false).0.len(), 1);
@@ -634,7 +633,7 @@ mod tests {
         };
         let facts = |shelf: Option<Shelf>| {
             let songs = shelf.unwrap().songs.into_iter();
-            songs.map(|song| (song.track.liked, song.track.entry)).collect::<Vec<_>>()
+            songs.map(|song| (song.liked, song.entry)).collect::<Vec<_>>()
         };
 
         let title = json!({ "musicResponsiveHeaderRenderer": { "title": { "runs": [{ "text": "Mine" }] } } });
@@ -665,7 +664,7 @@ mod tests {
                 { "toggleMenuServiceItemRenderer": { "defaultServiceEndpoint": { "feedbackEndpoint": {} } } },
                 { "toggleMenuServiceItemRenderer": { "defaultServiceEndpoint": { "likeEndpoint": { "status": status } } } },
             ] });
-            queue_song(&row).unwrap().0.track.liked
+            queue_song(&row).unwrap().0.liked
         };
         assert_eq!((liked("LIKE"), liked("INDIFFERENT")), (Some(false), Some(true)));
     }

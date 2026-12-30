@@ -70,7 +70,7 @@ impl Engine {
             Command::Playlists => {
                 return self.look_up(client, id, |youtube| youtube.playlists().map(Reply::Playlists));
             }
-            Command::SignIn => self.window.open(self).map(|()| Reply::Done),
+            Command::SignIn { in_own_window } => self.window.open(self, in_own_window).map(|()| Reply::Done),
             Command::SignInWith(text) => match Cookies::read(&text) {
                 Some(cookies) => {
                     return self.look_up(client, id, |youtube| youtube.sign_in(cookies).map(|()| Reply::Done));

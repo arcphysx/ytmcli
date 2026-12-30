@@ -424,8 +424,8 @@ Your own browser can sign in for ytmcli:
 
 Paste it here. For your safety, it stays invisible.";
 
-/// Signs in, either in the engine's window or with what the user has copied.
-pub fn login(paste: bool) -> Result<()> {
+/// Signs in, in a browser or a window, or with what the user has copied.
+pub fn login(paste: bool, in_own_window: bool) -> Result<()> {
     let mut engine = started()?;
     if matches!(engine.wait_until_loaded()?, Session::SignedIn { .. }) {
         println!("You are already signed in.");
@@ -443,15 +443,15 @@ pub fn login(paste: bool) -> Result<()> {
         println!("You are signed in.");
         return Ok(());
     }
-    engine.ask(Command::SignIn)?;
-    println!("Sign in inside the window that has opened. It closes by itself when you are done.");
+    engine.ask(Command::SignIn { in_own_window })?;
+    println!("Sign in inside the window that has opened. Half a minute later at most, it closes by itself.");
     engine.wait_forever()?;
     loop {
         match engine.next()? {
             EngineMessage::Session(Session::SignedIn { .. }) => break println!("You are signed in."),
             // This is only news once the window has closed.
             EngineMessage::Session(Session::SignedOut) => {
-                bail!("you are not signed in. The window was closed too early")
+                bail!("you are not signed in. The window was closed too early, or Google did not agree")
             }
             EngineMessage::Session(Session::Offline) => bail!("YouTube Music can't be reached"),
             _ => {}

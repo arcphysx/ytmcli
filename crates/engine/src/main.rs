@@ -3,6 +3,7 @@
 //! It asks the servers for a song the way YouTube's own apps do, decodes the
 //! sound as it arrives, and never writes any of it to the disk.
 
+mod browser;
 mod codes;
 mod deck;
 mod hub;
@@ -58,6 +59,7 @@ fn main() -> anyhow::Result<()> {
     let Some(listener) = server::listen(&socket).context("cannot open the engine's socket")? else {
         bail!("the engine is already running");
     };
+    browser::clean_up();
     let hub = Arc::new(Hub::default());
     let news = hub.clone();
     #[cfg(target_os = "macos")]
@@ -68,6 +70,7 @@ fn main() -> anyhow::Result<()> {
     let youtube = Arc::new(YouTube::new(session, Shelf(paths::cache()?), move |session| news.set_session(session)));
     let (sender, events) = channel();
     let engine = Engine { hub: hub.clone(), youtube: youtube.clone(), player: sender.clone(), window: Arc::default() };
+    let window = engine.window.clone();
     server::serve(listener, engine);
 
     let connection = youtube.clone();
@@ -93,12 +96,13 @@ fn main() -> anyhow::Result<()> {
     thread::spawn(move || {
         let mut last = volume.load();
         let mut display = display;
-        player.run(&events, |state, cover| {
+        player.run(&events, |state| {
             if std::mem::replace(&mut last, state.volume) != state.volume {
                 volume.save(state.volume);
             }
-            display.show(state, cover);
+            display.show(state);
         });
+        window.close();
         // The next engine may start as soon as this is gone.
         let _ = fs::remove_file(socket);
         std::process::exit(0);

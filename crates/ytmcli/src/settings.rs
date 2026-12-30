@@ -7,6 +7,14 @@ use ytmcli_protocol::paths;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// What plays the music on the deck.
+    pub machine: Machine,
+    /// Whether the cover of the album stays in front of it.
+    pub shows_cover: bool,
+    /// The file name of the theme. Empty for the usual one.
+    pub theme: String,
+    /// Draws covers with characters, even if the terminal can show real pictures.
+    pub coarse_covers: bool,
     pub updates: Updates,
     /// Protects the saved sign-in with a key in the macOS keychain, so that a copy
     /// of the files is worth nothing. macOS then asks for the user's password
@@ -29,6 +37,38 @@ pub const PLACES: [(&str, [&str; 2]); 2] = [
         ["Also protects copied files, such as backups. macOS", "asks for your password after every update."],
     ),
 ];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Machine {
+    #[default]
+    Cassette,
+    Record,
+    Disc,
+    /// Two turntables and a mixer.
+    Decks,
+}
+
+impl Machine {
+    pub const ALL: [Self; 4] = [Self::Cassette, Self::Record, Self::Disc, Self::Decks];
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    pub fn previous(self) -> Self {
+        Self::ALL[(self as usize + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cassette => "CASSETTE DECK",
+            Self::Record => "RECORD PLAYER",
+            Self::Disc => "CD PLAYER",
+            Self::Decks => "DJ BOARD",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

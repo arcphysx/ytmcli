@@ -1,0 +1,23 @@
+#:schema ./schema.json
+name = "Dracula"
+author = "Zeno Rocha"
+about = "The dark theme that many know from their editor"
+source = "https://draculatheme.com"
+
+[colors]
+background = "#282a36"
+panel = "#2d2f3d"
+line = "#6272a4"
+text = "#f8f8f2"
+muted = "#a3aed0"
+accent = "#ff79c6"
+detail = "#8be9fd"
+display = "#ffb86c"
+good = "#50fa7b"
+warning = "#ff5555"
+selection = "#44475a"
+gradient = ["#f1fa8c", "#ffb86c", "#ff79c6", "#bd93f9"]
+
+key = "#f8f8f2"
+ink = "#282a36"
+grid = "#bd93f9"

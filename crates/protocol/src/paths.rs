@@ -71,6 +71,11 @@ pub fn settings() -> io::Result<PathBuf> {
     Ok(home()?.join("settings.json"))
 }
 
+/// Themes that the user has made or got from someone.
+pub fn themes() -> io::Result<PathBuf> {
+    Ok(home()?.join("themes"))
+}
+
 pub fn log() -> io::Result<PathBuf> {
     Ok(home()?.join("engine.log"))
 }

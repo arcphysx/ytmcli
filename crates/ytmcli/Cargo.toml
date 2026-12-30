@@ -15,14 +15,22 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 aws-lc-rs.workspace = true
+# For the pictures that some terminals can show. Already part of ureq.
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "string"] }
 clap_complete = "4"
 lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
+# Covers arrive as JPEG, and terminals want PNG.
+png = "0.18"
 ratatui = "0.30"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 tar = { version = "0.4", default-features = false }
+# For the files with themes.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 unicode-width = "0.2"
 ureq = { version = "3.6", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] }
 ytmcli-protocol.workspace = true
+# Without its default features, it has no unsafe code.
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }

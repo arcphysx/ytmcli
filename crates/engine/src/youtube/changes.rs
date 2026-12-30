@@ -20,7 +20,7 @@ impl YouTube {
                     json!({ "target": { "videoId": song } }),
                 )?;
                 if let Some(song) = lock(&self.known).get_mut(song) {
-                    song.track.liked = Some(*on);
+                    song.liked = Some(*on);
                 }
             }
             Change::Add { playlist, song } => {

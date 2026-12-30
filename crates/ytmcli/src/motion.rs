@@ -1,21 +1,46 @@
 //! Everything on the deck that moves.
 
-use crate::app::Action;
-use std::time::{Duration, Instant};
+use crate::{app::Action, covers::Cover};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub const BANDS: usize = 16;
 const PRESS: Duration = Duration::from_millis(160);
 const WIND: Duration = Duration::from_millis(550);
-/// How long a new cassette takes to go in.
-pub const LOADING: Duration = Duration::from_millis(850);
+/// How long the machines take to change what is in them.
+pub const LOADING: Duration = Duration::from_millis(1200);
+/// How long one machine takes to make room for another.
+pub const SWAPPING: Duration = Duration::from_millis(500);
+/// How long the cover takes to come in front of the machine, or to go.
+const COVERING: Duration = Duration::from_millis(420);
+/// How long one cover takes to turn into the next.
+pub const FADING: Duration = Duration::from_millis(500);
 const TURNING: Duration = Duration::from_millis(450);
 /// How many times faster than playing the reels wind.
 const WIND_SPEED: f64 = 9.0;
+/// Turns per second of a long-playing record.
+const RECORD_SPEED: f64 = 33.3 / 60.0;
+
+/// What is in the machine on the deck.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Medium {
+    /// Empty if there is nothing in it.
+    pub title: String,
+    /// The address of its cover.
+    pub cover: String,
+}
 
 pub struct Motion {
     now: Instant,
     /// How far each reel has turned, in full turns.
     pub reels: [f64; 2],
+    /// The same for a record.
+    pub disc: f64,
+    /// Where the tone arm is: 0 is beside the record, 1 is at the end of the song.
+    pub arm: f64,
+    arm_moves: bool,
     /// 1 while playing, 0 at rest. Reels take a moment to start and stop.
     speed: f64,
     wind: Option<(f64, Instant)>,
@@ -26,10 +51,27 @@ pub struct Motion {
     pub levels: [f64; BANDS],
     pub peaks: [(f64, f64); BANDS],
 
-    /// When the current cassette went in, and the label of the one before.
+    /// When the current medium went in, and the one before.
     pub loaded: Option<Instant>,
-    pub label: String,
-    pub old_label: Option<String>,
+    pub medium: Medium,
+    pub old_medium: Medium,
+    /// How many there have been. Two turntables take turns.
+    pub changes: usize,
+    /// When another machine took its place on the deck.
+    pub swapped: Option<Instant>,
+
+    /// Whether the cover is in front of the machine, or on its way there.
+    has_cover: bool,
+    /// Where it was when it last changed its direction, and when that was.
+    covered_from: f64,
+    covered: Option<Instant>,
+    /// Whole turns of the disc that don't matter, so that the cover takes the
+    /// shortest way to stand upright.
+    pub spare_turns: f64,
+    /// The cover of the current song, and the one it replaces. `None` is the plain sleeve.
+    pub face: Option<Arc<Cover>>,
+    pub old_face: Option<Arc<Cover>>,
+    pub faced: Option<Instant>,
 
     pressed: Option<(Action, Instant)>,
     pub volume_changed: Option<Instant>,
@@ -47,6 +89,9 @@ impl Motion {
         Self {
             now,
             reels: [0.0; 2],
+            disc: 0.0,
+            arm: 0.0,
+            arm_moves: false,
             speed: 0.0,
             wind: None,
             heard: [0.0; BANDS],
@@ -54,8 +99,17 @@ impl Motion {
             levels: [0.0; BANDS],
             peaks: [(0.0, 0.0); BANDS],
             loaded: None,
-            label: String::new(),
-            old_label: None,
+            medium: Medium::default(),
+            old_medium: Medium::default(),
+            changes: 0,
+            swapped: None,
+            has_cover: false,
+            covered_from: 0.0,
+            covered: None,
+            spare_turns: 0.0,
+            face: None,
+            old_face: None,
+            faced: None,
             pressed: None,
             volume_changed: None,
             turned_page: None,
@@ -77,6 +131,11 @@ impl Motion {
         for (reel, fullness) in self.reels.iter_mut().zip([1.0 - progress, progress]) {
             *reel = (*reel + self.speed * seconds * 0.45 / (0.45 + 0.55 * fullness)).rem_euclid(1.0);
         }
+        self.disc += self.speed * seconds * RECORD_SPEED;
+        let is_down = !self.medium.title.is_empty() && self.share(self.loaded, LOADING) > 0.8;
+        let place = if is_down { 0.4 + 0.6 * progress } else { 0.0 };
+        self.arm_moves = (place - self.arm).abs() > 0.003;
+        self.arm += (place - self.arm) * (1.0 - (-seconds * 6.0).exp());
 
         if self.heard_at.is_none_or(|since| now.duration_since(since) > Duration::from_millis(300)) {
             self.heard = [0.0; BANDS];
@@ -111,13 +170,59 @@ impl Motion {
         self.wind = Some((direction.signum(), self.now));
     }
 
-    pub fn load(&mut self, label: &str) {
-        if self.label == label {
+    pub fn load(&mut self, medium: Medium) {
+        if self.medium.title == medium.title {
+            // The cover may only be known a moment later.
+            self.medium = medium;
             return;
         }
-        let old = std::mem::replace(&mut self.label, label.into());
-        self.old_label = (!old.is_empty()).then_some(old);
+        self.old_medium = std::mem::replace(&mut self.medium, medium);
         self.loaded = Some(self.now);
+        self.changes += 1;
+    }
+
+    /// Lets another machine appear.
+    pub fn swap(&mut self) {
+        self.swapped = Some(self.now);
+    }
+
+    /// Lets the cover come or go. It can turn back at any moment.
+    pub fn show_cover(&mut self, is_shown: bool) {
+        if self.has_cover == is_shown {
+            return;
+        }
+        self.covered_from = self.cover_share();
+        if [0.0, 1.0].contains(&self.covered_from) {
+            self.spare_turns = self.disc.round();
+        }
+        (self.has_cover, self.covered) = (is_shown, Some(self.now));
+    }
+
+    /// How much of the way the cover has come: 0 is hidden, 1 is in front.
+    pub fn cover_share(&self) -> f64 {
+        let way = self.share(self.covered, COVERING);
+        if self.has_cover { (self.covered_from + way).min(1.0) } else { (self.covered_from - way).max(0.0) }
+    }
+
+    /// Changes the cover of the current song. Only one change happens at a time, and a
+    /// cover that is still on its way gets a moment to arrive.
+    pub fn turn_face(&mut self, wanted: Option<Arc<Cover>>) {
+        // At first, nobody can see what has just gone in.
+        if self.cover_share() == 0.0 && self.share(self.loaded, LOADING) < 0.15 {
+            (self.face, self.old_face, self.faced) = (wanted, None, None);
+            return;
+        }
+        if self.share(self.faced, FADING) < 1.0 {
+            return;
+        }
+        self.old_face = None;
+        let may_come = !self.medium.cover.is_empty() && self.share(self.loaded, LOADING) < 1.0;
+        let is_same = self.face.as_ref().map(Arc::as_ptr) == wanted.as_ref().map(Arc::as_ptr);
+        if is_same || (wanted.is_none() && may_come) {
+            return;
+        }
+        self.old_face = std::mem::replace(&mut self.face, wanted);
+        self.faced = Some(self.now);
     }
 
     pub fn press(&mut self, action: Action) {
@@ -154,11 +259,24 @@ impl Motion {
         since.map_or(1.0, |since| (self.now.duration_since(since).as_secs_f64() / length.as_secs_f64()).min(1.0))
     }
 
+    fn is_recent(&self, since: Option<Instant>, length: Duration) -> bool {
+        self.share(since, length) < 1.0
+    }
+
+    /// Whether something moves a long way, which needs more frames to look smooth.
+    pub fn is_gliding(&self) -> bool {
+        self.is_recent(self.loaded, LOADING)
+            || self.is_recent(self.swapped, SWAPPING)
+            || self.is_recent(self.covered, COVERING)
+            || self.is_recent(self.faced, FADING)
+    }
+
     pub fn is_moving(&self) -> bool {
-        let is_recent = |since: Option<Instant>, length| self.share(since, length) < 1.0;
+        let is_recent = |since, length| self.is_recent(since, length);
         self.speed.abs() > 0.02
             || self.peaks.iter().any(|(height, _)| *height > 0.01)
-            || is_recent(self.loaded, LOADING)
+            || self.arm_moves
+            || self.is_gliding()
             || is_recent(self.pressed.map(|(_, since)| since), PRESS)
             || is_recent(self.volume_changed, Duration::from_millis(700))
             || is_recent(self.turned_page, TURNING)
@@ -168,6 +286,7 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::covers::tests::quarters;
 
     fn run(motion: &mut Motion, seconds: f64, playing: bool, progress: f64) {
         for _ in 0..(seconds / 0.05) as usize {
@@ -188,6 +307,19 @@ mod tests {
     }
 
     #[test]
+    fn the_arm_waits_for_the_record() {
+        let mut motion = Motion::new(Instant::now());
+        motion.load(Medium { title: "One".into(), ..Medium::default() });
+        run(&mut motion, 0.8, true, 0.0);
+        assert_eq!(motion.arm, 0.0);
+        run(&mut motion, 3.0, true, 0.5);
+        assert!((motion.arm - 0.7).abs() < 0.01 && motion.disc > 1.0);
+        // It stays there during a pause, and nothing moves.
+        run(&mut motion, 3.0, false, 0.5);
+        assert!((motion.arm - 0.7).abs() < 0.01 && !motion.is_moving());
+    }
+
+    #[test]
     fn levels_jump_up_and_fall_back() {
         let mut motion = Motion::new(Instant::now());
         motion.hear(&[100; BANDS]);
@@ -200,15 +332,63 @@ mod tests {
     }
 
     #[test]
-    fn a_new_song_changes_the_cassette_once() {
+    fn the_cover_turns_back_from_where_it_is() {
         let mut motion = Motion::new(Instant::now());
-        motion.load("One");
-        assert_eq!(motion.old_label, None);
-        motion.load("Two");
-        assert_eq!(motion.old_label.as_deref(), Some("One"));
+        (motion.disc, motion.spare_turns) = (7.8, 0.0);
+        motion.show_cover(true);
+        assert_eq!((motion.cover_share(), motion.spare_turns), (0.0, 8.0));
+        run(&mut motion, 0.25, false, 0.0);
+        let there = motion.cover_share();
+        assert!((0.5..0.7).contains(&there));
+        motion.show_cover(false);
+        assert_eq!(motion.cover_share(), there);
+        run(&mut motion, 0.1, false, 0.0);
+        assert!((0.1..there).contains(&motion.cover_share()));
+        run(&mut motion, 0.5, false, 0.0);
+        assert_eq!((motion.cover_share(), motion.is_moving()), (0.0, false));
+    }
+
+    #[test]
+    fn covers_turn_into_each_other_one_at_a_time() {
+        let covers = [(); 3].map(|()| Some(Arc::new(quarters())));
+        let is_shown = |motion: &Motion, cover: &Option<Arc<Cover>>| {
+            motion.face.as_ref().map(Arc::as_ptr) == cover.as_ref().map(Arc::as_ptr)
+        };
+        let mut motion = Motion::new(Instant::now());
+        motion.load(Medium { title: "One".into(), cover: "a".into() });
+        motion.show_cover(true);
+        motion.turn_face(covers[0].clone());
+        assert!(is_shown(&motion, &covers[0]) && motion.faced.is_none());
+        run(&mut motion, 2.0, true, 0.0);
+        motion.turn_face(covers[1].clone());
+        run(&mut motion, 0.2, true, 0.0);
+        motion.turn_face(covers[2].clone());
+        assert!(is_shown(&motion, &covers[1]) && motion.old_face.is_some());
+        run(&mut motion, 0.4, true, 0.0);
+        motion.turn_face(covers[2].clone());
+        assert!(is_shown(&motion, &covers[2]));
+
+        // The next one is still on its way, so the old one waits a moment for it.
+        motion.load(Medium { title: "Two".into(), cover: "b".into() });
+        run(&mut motion, 0.6, true, 0.0);
+        motion.turn_face(None);
+        assert!(is_shown(&motion, &covers[2]));
+        run(&mut motion, 0.7, true, 0.0);
+        motion.turn_face(None);
+        assert!(motion.face.is_none() && motion.old_face.is_some());
+    }
+
+    #[test]
+    fn a_new_song_changes_the_cassette_once() {
+        let medium = |title: &str, cover: &str| Medium { title: title.into(), cover: cover.into() };
+        let mut motion = Motion::new(Instant::now());
+        motion.load(medium("One", ""));
+        assert_eq!(motion.old_medium, Medium::default());
+        motion.load(medium("Two", ""));
+        assert_eq!((motion.old_medium.title.as_str(), motion.changes), ("One", 2));
         let loaded = motion.loaded;
         motion.advance(motion.now + Duration::from_secs(1), true, 0.0);
-        motion.load("Two");
-        assert_eq!(motion.loaded, loaded);
+        motion.load(medium("Two", "a cover"));
+        assert_eq!((motion.loaded, motion.medium.cover.as_str()), (loaded, "a cover"));
     }
 }

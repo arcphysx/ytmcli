@@ -6,7 +6,7 @@ use crate::{
     hub::Hub,
     list::{After, List, More},
     meter::{BANDS, Meter, WINDOW},
-    parse::{self, Listing, Song},
+    parse::{self, Listing},
     source::Source,
     speaker::Speaker,
     youtube::{Failure, Library, Start},
@@ -99,7 +99,7 @@ pub struct Player {
 }
 
 struct Now {
-    song: Song,
+    song: Track,
     /// Where to start, in seconds.
     start: f64,
     deck: Option<Deck>,
@@ -142,7 +142,7 @@ impl Player {
     }
 
     /// Plays until the user quits. `watch` hears about every change.
-    pub fn run(mut self, events: &Receiver<Event>, mut watch: impl FnMut(&State, &str)) {
+    pub fn run(mut self, events: &Receiver<Event>, mut watch: impl FnMut(&State)) {
         let mut pause = Some(Duration::ZERO);
         loop {
             let event = match pause {
@@ -156,7 +156,7 @@ impl Player {
             }
             pause = self.step();
             if self.report() {
-                watch(&self.state(), self.now.as_ref().map(|now| now.song.cover.as_str()).unwrap_or_default());
+                watch(&self.state());
             }
         }
         if let Some(mut speaker) = self.speaker {
@@ -204,8 +204,8 @@ impl Player {
                 self.has_news = true;
                 self.list.like(&song, on);
                 self.hub.set_queue(self.list.queue());
-                if let Some(now) = self.now.as_mut().filter(|now| now.song.track.id == song) {
-                    now.song.track.liked = Some(on);
+                if let Some(now) = self.now.as_mut().filter(|now| now.song.id == song) {
+                    now.song.liked = Some(on);
                 }
             }
             Event::SpeakerLost => {
@@ -262,7 +262,7 @@ impl Player {
             Command::Repeat => self.list.toggle_repeat(),
             Command::PlayTrack { id, playlist } => {
                 let track = Track { id: id.clone(), ..Track::default() };
-                let song = self.library.known(&id).unwrap_or(Song { track, ..Song::default() });
+                let song = self.library.known(&id).unwrap_or(track);
                 self.list.replace(Listing::default(), &song);
                 self.begin(song);
                 self.list_from(match playlist {
@@ -294,8 +294,8 @@ impl Player {
             self.jump(0.0);
         }
         let Some(now) = &self.now else { return Ok(()) };
-        if matches!(self.sources.get(&now.song.track.id), Some(Search::Failed(..))) {
-            self.sources.remove(&now.song.track.id);
+        if matches!(self.sources.get(&now.song.id), Some(Search::Failed(..))) {
+            self.sources.remove(&now.song.id);
         }
         if let (Some(deck), Some(speaker)) = (&now.deck, &mut self.speaker) {
             deck.source().retry();
@@ -348,9 +348,9 @@ impl Player {
         }
     }
 
-    fn begin(&mut self, song: Song) {
-        if matches!(self.sources.get(&song.track.id), Some(Search::Failed(..))) {
-            self.sources.remove(&song.track.id);
+    fn begin(&mut self, song: Track) {
+        if matches!(self.sources.get(&song.id), Some(Search::Failed(..))) {
+            self.sources.remove(&song.id);
         }
         self.end();
         self.now = Some(Now { song, start: 0.0, deck: None, has_ended: false, is_counted: false });
@@ -409,7 +409,7 @@ impl Player {
     }
 
     fn failed(&mut self, failure: &Failure) {
-        let track = self.now.as_ref().map(|now| now.song.track.clone()).unwrap_or_default();
+        let track = self.now.as_ref().map(|now| now.song.clone()).unwrap_or_default();
         eprintln!("cannot play \"{}\" ({}): {failure}", track.title, track.id);
         self.has_news = true;
         self.failures += 1;
@@ -482,7 +482,7 @@ impl Player {
             // The song plays anyway. Only what follows it is unknown.
             let listing = result.inspect_err(|failure| eprintln!("cannot load the queue: {failure}"));
             self.list.replace(listing.unwrap_or_default(), &now.song);
-            if let Some(song) = self.list.current().filter(|song| !song.track.title.is_empty()) {
+            if let Some(song) = self.list.current().filter(|song| !song.title.is_empty()) {
                 now.song = song.clone();
             }
         }
@@ -541,9 +541,9 @@ impl Player {
     /// Finds the current song, and in time the next one.
     fn prepare(&mut self) {
         let Some(now) = &self.now else { return };
-        let id = now.song.track.id.clone();
+        let id = now.song.id.clone();
         let next = if let After::Song(at) = self.list.next() { self.list.song(at) } else { None };
-        let next = next.map(|song| song.track.id.clone());
+        let next = next.map(|song| song.id.clone());
         self.sources.retain(|known, _| *known == id || Some(known) == next.as_ref());
         self.find(id);
         let is_settled = self.position() > SETTLED || self.length() - self.position() < 6.0 * SETTLED;
@@ -559,7 +559,7 @@ impl Player {
         let Some(now) = self.now.as_mut().filter(|now| is_wanted && now.deck.is_none() && !now.has_ended) else {
             return true;
         };
-        let source = match self.sources.get(&now.song.track.id) {
+        let source = match self.sources.get(&now.song.id) {
             Some(Search::Found(source)) => source.clone(),
             // The music goes on by itself when the connection is back.
             Some(Search::Failed(Failure::Offline, _)) if self.waiting.is_none() => return true,
@@ -569,8 +569,8 @@ impl Player {
             }
             Some(Search::Running) | None => return true,
         };
-        if now.song.track.title.is_empty() {
-            now.song.track = source.track.clone();
+        if now.song.title.is_empty() {
+            now.song = source.track.clone();
             self.list.describe(&now.song);
         }
         let start = now.start;
@@ -590,7 +590,7 @@ impl Player {
         let is_due = |now: &&mut Now| !now.is_counted && now.deck.is_some() && heard > SETTLED;
         let Some(now) = self.now.as_mut().filter(is_due) else { return };
         now.is_counted = true;
-        let (library, id) = (self.library.clone(), now.song.track.id.clone());
+        let (library, id) = (self.library.clone(), now.song.id.clone());
         thread::spawn(move || library.played(&id));
     }
 
@@ -639,9 +639,9 @@ impl Player {
 
     fn length(&self) -> f64 {
         let Some(now) = &self.now else { return 0.0 };
-        match self.sources.get(&now.song.track.id) {
+        match self.sources.get(&now.song.id) {
             Some(Search::Found(source)) => source.length,
-            _ => parse::seconds(&now.song.track.length),
+            _ => parse::seconds(&now.song.length),
         }
     }
 
@@ -657,7 +657,7 @@ impl Player {
 
     pub fn state(&self) -> State {
         State {
-            track: self.now.as_ref().map(|now| now.song.track.clone()),
+            track: self.now.as_ref().map(|now| now.song.clone()),
             playing: self.is_playing && self.now.is_some(),
             position: (self.position() * 10.0).round() / 10.0,
             duration: self.length().round(),
@@ -743,10 +743,7 @@ mod tests {
     }
 
     fn listing(ids: &[&str], more: Option<&str>) -> Listing {
-        let song = |id: &&str| Song {
-            track: Track { id: id.to_string(), title: format!("Title {id}"), ..Track::default() },
-            ..Song::default()
-        };
+        let song = |id: &&str| Track { id: id.to_string(), title: format!("Title {id}"), ..Track::default() };
         Listing { songs: ids.iter().map(song).collect(), more: more.map(Into::into), ..Listing::default() }
     }
 

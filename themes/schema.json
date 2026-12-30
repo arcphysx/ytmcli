@@ -1,0 +1,152 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A theme for ytmcli",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "author",
+    "colors"
+  ],
+  "properties": {
+    "name": {
+      "description": "What people see in the list. The file has the same name: \"Sunset Drive\" is sunset-drive.toml.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 24
+    },
+    "author": {
+      "description": "Who made it, under a name that everyone may see.",
+      "type": "string"
+    },
+    "about": {
+      "description": "One sentence about its mood.",
+      "type": "string"
+    },
+    "source": {
+      "description": "Where the colours come from, if they are someone else's.",
+      "type": "string"
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "background",
+        "panel",
+        "line",
+        "text",
+        "muted",
+        "accent",
+        "detail",
+        "display",
+        "good",
+        "warning",
+        "selection",
+        "gradient"
+      ],
+      "properties": {
+        "background": {
+          "description": "Behind everything.",
+          "$ref": "#/$defs/color"
+        },
+        "panel": {
+          "description": "The deck, the lists and the dialogs.",
+          "$ref": "#/$defs/color"
+        },
+        "line": {
+          "description": "Borders and unlit lamps.",
+          "$ref": "#/$defs/color"
+        },
+        "text": {
+          "description": "Titles and everything else that matters.",
+          "$ref": "#/$defs/color"
+        },
+        "muted": {
+          "description": "Text that steps back, such as hints.",
+          "$ref": "#/$defs/color"
+        },
+        "accent": {
+          "description": "Headings, the text cursor and the selected tab.",
+          "$ref": "#/$defs/color"
+        },
+        "detail": {
+          "description": "Artists and other details worth noticing.",
+          "$ref": "#/$defs/color"
+        },
+        "display": {
+          "description": "The clock and everything else that glows on the deck.",
+          "$ref": "#/$defs/color"
+        },
+        "good": {
+          "description": "Something works: playing, signed in.",
+          "$ref": "#/$defs/color"
+        },
+        "warning": {
+          "description": "Something went wrong.",
+          "$ref": "#/$defs/color"
+        },
+        "selection": {
+          "description": "Behind the selected row.",
+          "$ref": "#/$defs/color"
+        },
+        "gradient": {
+          "description": "Four colours from left to right, for the progress bar, the level meter and the logo.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/color"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "hover": {
+          "description": "Behind what the mouse points at. Without it: between panel and selection.",
+          "$ref": "#/$defs/color"
+        },
+        "key": {
+          "description": "The deck's keys and the cassette's label. Without it: text.",
+          "$ref": "#/$defs/color"
+        },
+        "key_hover": {
+          "description": "A key under the mouse. Without it: a stronger key.",
+          "$ref": "#/$defs/color"
+        },
+        "key_shadow": {
+          "description": "The lower edge of a key. Without it: between key and ink.",
+          "$ref": "#/$defs/color"
+        },
+        "ink": {
+          "description": "What is printed on the keys. Without it: background.",
+          "$ref": "#/$defs/color"
+        },
+        "gold": {
+          "description": "The Premium badge, from left to right. Without it: made from display.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/color"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "sky": {
+          "description": "Behind the lyrics and the opening, from the top to the horizon. Without it: made from background and accent.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/color"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "grid": {
+          "description": "The floor below the lyrics. Without it: accent.",
+          "$ref": "#/$defs/color"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    }
+  }
+}

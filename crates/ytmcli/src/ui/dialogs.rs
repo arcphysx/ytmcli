@@ -29,6 +29,8 @@ impl Canvas<'_> {
             Overlay::SignOut => self.sign_out(area),
             Overlay::Keychain { sign_in } => self.keychain(area, sign_in),
             Overlay::Settings => self.settings(area),
+            // Drawn already, in the place of the lists.
+            Overlay::Themes => {}
             Overlay::Update => self.update(area),
             Overlay::AddTo => self.add_to(area),
             Overlay::Name => self.name(area),
@@ -81,19 +83,22 @@ impl Canvas<'_> {
             ("f", "lyrics: follow the music"),
             ("v  a", "like, add to a playlist"),
             ("V  A", "the same for what plays"),
+            ("c  e", "new playlist, change one"),
+            ("x z J K", "take out, put back, move"),
         ];
         const APP: &[(&str, &str)] = &[
             ("1 2 3 4", "search to lyrics"),
             ("i  o", "sign in, sign out"),
             (",", "settings"),
+            ("m", "another player on top"),
+            ("C", "the cover of the album"),
+            ("t", "themes"),
             ("u", "update ytmcli"),
             ("w", "YouTube Music in a browser"),
             ("d", "leave, music keeps playing"),
             ("q", "stop the music and quit"),
             ("F1 – F4", "the tabs, while typing too"),
             ("F7 F8 F9", "back, play, next"),
-            ("c  e", "new playlist, change one"),
-            ("x z J K", "take out, put back, move"),
         ];
         let theme = self.theme;
         let is_wide = area.width >= 78;
@@ -157,57 +162,106 @@ impl Canvas<'_> {
         }
     }
 
-    /// A row that can be chosen, with two lines that explain it.
-    fn entry(&mut self, place: Rect, at: usize, [key, name, value]: [&str; 3], about: [&str; 2], action: Action) {
+    /// The same with two lines that explain it.
+    fn entry(&mut self, place: Rect, at: usize, words: [&str; 3], about: [&str; 2], action: Action) {
         if place.height < 3 {
+            return;
+        }
+        self.choice(Rect { height: 1, ..place }, at, words, action);
+        for (row, line) in about.into_iter().enumerate() {
+            self.text(place.x + 4, place.y + 1 + row as u16, place.width - 4, line, self.style(self.theme.muted));
+        }
+        self.target(place, TargetKind::Button(action));
+    }
+
+    /// A row that can be chosen: its key, its name and a value.
+    fn choice(&mut self, place: Rect, at: usize, [key, name, value]: [&str; 3], action: Action) {
+        if place.is_empty() {
             return;
         }
         let theme = self.theme;
         let is_chosen = self.app.focus == at;
         let back = if is_chosen || self.is_hovered(place) { theme.selection } else { theme.panel };
-        self.fill(Rect { height: 1, ..place }, back);
+        self.fill(place, back);
         let x = self.text(place.x, place.y, 2, if is_chosen { "▸ " } else { "  " }, self.style(theme.accent).bold());
         let x = self.text(x, place.y, 2, format!("{key} "), self.style(theme.display).bold());
         self.text(x, place.y, 30, name, self.style(theme.text).bold());
         let width = value.width() as u16;
         self.text(place.right().saturating_sub(width + 1), place.y, width, value, self.style(theme.good).bold());
-        for (row, line) in about.into_iter().enumerate() {
-            self.text(place.x + 4, place.y + 1 + row as u16, place.width - 4, line, self.style(theme.muted));
-        }
         self.target(place, TargetKind::Button(action));
     }
 
     fn settings(&mut self, area: Rect) {
-        let count = if self.app.has_keychain { 3 } else { 2 };
-        let height = count as u16 * 4 + 5;
-        let inner = self.dialog(area, 64, height, "SETTINGS");
         let theme = self.theme;
-        let updates = match self.app.settings.updates {
-            Updates::Ask => "ASK ME",
-            Updates::Automatic => "AUTOMATIC",
-            Updates::Off => "OFF",
-        };
-        let about_updates = match self.app.can_update {
-            true => {
-                ["ASK ME shows a question, AUTOMATIC installs them", "in the background, OFF never looks for them."]
+        let settings = self.app.settings.clone();
+        let rows = self.app.choices(Overlay::Settings);
+        let inner = self.dialog(area, 64, rows.len() as u16 + 8, "SETTINGS");
+        let on = |is_on| if is_on { "ON" } else { "OFF" }.to_owned();
+        let mut about = [""; 2];
+        for (at, action) in rows.iter().enumerate() {
+            let place = Rect { y: inner.y + 1 + at as u16, height: 1, ..inner }.intersection(inner);
+            let (key, name, value, explanation) = match action {
+                Action::NextMachine => (
+                    "m",
+                    "Player",
+                    settings.machine.name().to_owned(),
+                    ["What plays the music at the top left. A click on its", "name changes it too."],
+                ),
+                Action::Themes => (
+                    "t",
+                    "Theme",
+                    theme.name.to_uppercase(),
+                    ["The colours of everything. You can also make your own:", "ytm themes new \"My theme\""],
+                ),
+                Action::SharpCovers => (
+                    "c",
+                    "Sharp covers",
+                    on(!settings.coarse_covers),
+                    ["Shows albums as real pictures, which your terminal", "can do. OFF draws them with characters."],
+                ),
+                Action::NextUpdates => (
+                    "u",
+                    "New versions",
+                    match settings.updates {
+                        Updates::Ask => "ASK ME",
+                        Updates::Automatic => "AUTOMATIC",
+                        Updates::Off => "OFF",
+                    }
+                    .into(),
+                    match self.app.can_update {
+                        true => [
+                            "ASK ME shows a question, AUTOMATIC installs them",
+                            "in the background, OFF never looks for them.",
+                        ],
+                        false => [
+                            "This copy was built from its source and can't",
+                            "replace itself. This is for installed copies.",
+                        ],
+                    },
+                ),
+                Action::Opening => (
+                    "o",
+                    "Opening animation",
+                    on(!settings.skip_opening),
+                    ["Plays while ytmcli starts. Any key skips it.", ""],
+                ),
+                _ => (
+                    "k",
+                    "Google sign-in",
+                    PLACES[usize::from(settings.keychain)].0.to_uppercase(),
+                    ["Where ytmcli keeps your Google sign-in on this Mac.", "After a change, you sign in once more."],
+                ),
+            };
+            if self.app.focus == at {
+                about = explanation;
             }
-            false => ["This copy was built from its source and can't", "replace itself. This is for installed copies."],
-        };
-        let opening = if self.app.settings.skip_opening { "OFF" } else { "ON" };
-        let about_opening = ["Plays while ytmcli starts. Any key skips it.", ""];
-        let place = PLACES[usize::from(self.app.settings.keychain)].0.to_uppercase();
-        let about_place =
-            ["Where ytmcli keeps your Google sign-in on this Mac.", "After a change, you sign in once more."];
-        let rows = [
-            ("u", "New versions", updates, about_updates, Action::NextUpdates),
-            ("o", "Opening animation", opening, about_opening, Action::Opening),
-            ("k", "Google sign-in", &place, about_place, Action::AskKeychain),
-        ];
-        for (at, (key, name, value, about, action)) in rows.into_iter().take(count).enumerate() {
-            let place = Rect { y: inner.y + 1 + at as u16 * 4, height: 3, ..inner }.intersection(inner);
-            self.entry(place, at, [key, name, &format!("‹ {value} ›")], about, action);
+            self.choice(place, at, [key, name, &format!("‹ {value} ›")], *action);
         }
-        if inner.height >= 11 {
+        let below = inner.y + rows.len() as u16 + 2;
+        for (y, line) in (below..inner.bottom()).zip(about) {
+            self.text(inner.x + 4, y, inner.width.saturating_sub(4), line, self.style(theme.muted));
+        }
+        if below + 3 < inner.bottom() {
             self.centered(inner, inner.bottom() - 1, "enter changes, esc closes", self.style(theme.muted));
         }
     }

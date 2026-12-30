@@ -54,7 +54,7 @@ impl Keys {
     }
 
     pub fn display(&self) -> Display {
-        Display { library: self.library.clone(), shown: Shown::new(&Player::default(), "") }
+        Display { library: self.library.clone(), shown: Shown::new(&Player::default()) }
     }
 
     /// Waits for keys, until the program ends.
@@ -110,13 +110,13 @@ impl Keys {
 }
 
 impl Display {
-    pub fn show(&mut self, player: &Player, cover: &str) {
-        let shown = Shown::new(player, cover);
+    pub fn show(&mut self, player: &Player) {
+        let shown = Shown::new(player);
         if !shown.is_news(&self.shown) {
             return;
         }
-        if !cover.is_empty() && cover != self.shown.cover {
-            let (library, cover) = (self.library.clone(), cover.to_owned());
+        if !shown.cover().is_empty() && shown.cover() != self.shown.cover() {
+            let (library, cover) = (self.library.clone(), shown.cover().to_owned());
             thread::spawn(move || {
                 if let Ok(picture) = library.part(&cover) {
                     DispatchQueue::main().exec_async(move || show_picture(cover, &picture));
@@ -163,7 +163,7 @@ impl Screen {
             facts.push((MPMediaItemPropertyPlaybackDuration, number(shown.duration)));
             facts.push((MPNowPlayingInfoPropertyElapsedPlaybackTime, number(shown.position())));
             facts.push((MPNowPlayingInfoPropertyPlaybackRate, number(if shown.is_playing { 1.0 } else { 0.0 })));
-            if let Some((_, picture)) = self.picture.as_ref().filter(|(address, _)| *address == shown.cover) {
+            if let Some((_, picture)) = self.picture.as_ref().filter(|(address, _)| *address == shown.cover()) {
                 facts.push((MPMediaItemPropertyArtwork, picture.clone().into()));
             }
         }

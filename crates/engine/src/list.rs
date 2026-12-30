@@ -1,8 +1,8 @@
 //! The queue: which song is next, and in what order.
 
-use crate::parse::{Listing, Song};
+use crate::parse::Listing;
 use std::hash::{BuildHasher, RandomState};
-use ytmcli_protocol::{Queue, Repeat};
+use ytmcli_protocol::{Queue, Repeat, Track};
 
 /// Load more songs when no more than this many are left, with the current one.
 const RESERVE: usize = 8;
@@ -23,7 +23,7 @@ pub struct List {
 struct Item {
     /// Its place without shuffling.
     place: usize,
-    song: Song,
+    song: Track,
 }
 
 /// What to ask YouTube Music for to get more songs.
@@ -61,8 +61,8 @@ impl Default for List {
 
 impl List {
     /// Starts over with a new queue, in which this song is playing.
-    pub fn replace(&mut self, mut listing: Listing, playing: &Song) {
-        let is_playing = |song: &Song| song.track.id == playing.track.id;
+    pub fn replace(&mut self, mut listing: Listing, playing: &Track) {
+        let is_playing = |song: &Track| song.id == playing.id;
         if !listing.songs.get(listing.current).is_some_and(is_playing) {
             // Some songs come back as another version of themselves.
             listing.current = listing.songs.iter().position(is_playing).unwrap_or_else(|| {
@@ -85,12 +85,12 @@ impl List {
         let first = self.items.len();
         for song in listing.songs {
             // A radio likes to bring back songs that already played.
-            if first == 0 || self.items[..first].iter().all(|item| item.song.track.id != song.track.id) {
+            if first == 0 || self.items[..first].iter().all(|item| item.song.id != song.id) {
                 self.items.push(Item { place: self.added, song });
                 self.added += 1;
             }
         }
-        let last = self.items.last().map(|item| More::Similar(item.song.track.id.clone()));
+        let last = self.items.last().map(|item| More::Similar(item.song.id.clone()));
         self.more = listing.more.map(More::Rest).or(last).filter(|_| self.len() > first);
         if self.is_shuffled {
             shuffle(&mut self.items[first..]);
@@ -101,15 +101,15 @@ impl List {
         self.items.len()
     }
 
-    pub fn song(&self, at: usize) -> Option<&Song> {
+    pub fn song(&self, at: usize) -> Option<&Track> {
         self.items.get(at).map(|item| &item.song)
     }
 
-    pub fn current(&self) -> Option<&Song> {
+    pub fn current(&self) -> Option<&Track> {
         self.song(self.current)
     }
 
-    pub fn select(&mut self, at: usize) -> Option<&Song> {
+    pub fn select(&mut self, at: usize) -> Option<&Track> {
         if at < self.len() {
             self.current = at;
         }
@@ -117,7 +117,7 @@ impl List {
     }
 
     /// Fills in what is known about the current song by now.
-    pub fn describe(&mut self, song: &Song) {
+    pub fn describe(&mut self, song: &Track) {
         if let Some(item) = self.items.get_mut(self.current) {
             item.song = song.clone();
         }
@@ -125,8 +125,8 @@ impl List {
 
     /// Remembers whether the user likes a song.
     pub fn like(&mut self, id: &str, on: bool) {
-        for item in self.items.iter_mut().filter(|item| item.song.track.id == id) {
-            item.song.track.liked = Some(on);
+        for item in self.items.iter_mut().filter(|item| item.song.id == id) {
+            item.song.liked = Some(on);
         }
     }
 
@@ -186,7 +186,7 @@ impl List {
 
     pub fn queue(&self) -> Queue {
         Queue {
-            tracks: self.items.iter().map(|item| item.song.track.clone()).collect(),
+            tracks: self.items.iter().map(|item| item.song.clone()).collect(),
             current: (!self.items.is_empty()).then_some(self.current),
         }
     }
@@ -203,10 +203,9 @@ fn shuffle<T>(items: &mut [T]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ytmcli_protocol::Track;
 
-    fn song(id: usize) -> Song {
-        Song { track: Track { id: id.to_string(), ..Track::default() }, ..Song::default() }
+    fn song(id: usize) -> Track {
+        Track { id: id.to_string(), ..Track::default() }
     }
 
     fn listing(ids: impl IntoIterator<Item = usize>, more: Option<&str>) -> Listing {
@@ -238,7 +237,7 @@ mod tests {
         list.close();
         assert_eq!((list.next(), list.wanted()), (After::Nothing, None));
         assert!(list.select(3).is_none());
-        assert_eq!(list.current().unwrap().track.id, "2");
+        assert_eq!(list.current().unwrap().id, "2");
         assert_eq!(List::default().next(), After::Nothing);
         assert_eq!(List::default().queue(), Queue::default());
     }
@@ -303,14 +302,14 @@ mod tests {
         assert_ne!(mixed, (0..40).collect::<Vec<_>>());
         list.append(listing(40..60, None));
         assert_eq!(ids(&list)[..40], mixed);
-        let playing = list.select(30).unwrap().track.id.clone();
+        let playing = list.select(30).unwrap().id.clone();
         list.toggle_shuffle();
         assert_eq!(ids(&list), (0..60).collect::<Vec<_>>());
-        assert_eq!(list.current().unwrap().track.id, playing);
+        assert_eq!(list.current().unwrap().id, playing);
         // It stays on for the next queue.
         list.toggle_shuffle();
         list.replace(listing(0..40, None), &song(0));
-        assert!(list.is_shuffled() && list.current().unwrap().track.id == "0");
+        assert!(list.is_shuffled() && list.current().unwrap().id == "0");
         assert_ne!(ids(&list), (0..40).collect::<Vec<_>>());
     }
 }

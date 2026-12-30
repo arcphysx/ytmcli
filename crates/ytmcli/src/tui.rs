@@ -2,11 +2,13 @@
 
 use crate::{
     app::{App, Exit, Job, News},
-    browser,
+    browser, covers,
     engine::{self, Commands, Engine},
+    images::{Images, Way},
     lyrics,
     settings::Settings,
-    theme, touchbar, ui,
+    theme::{self, Themes},
+    touchbar, ui,
     update::{self, Installation},
     web,
 };
@@ -20,10 +22,13 @@ use ratatui::{
     },
 };
 use std::{
-    io::stdout,
+    io::{Write, stdout},
     os::unix::process::CommandExt,
     process,
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -32,8 +37,15 @@ use ytmcli_protocol::{Command, EngineMessage};
 const FRAME: Duration = Duration::from_millis(50);
 /// While the opening plays.
 const FAST_FRAME: Duration = Duration::from_millis(33);
+/// While something glides over the deck.
+const SMOOTH_FRAME: Duration = Duration::from_millis(16);
+/// Tell the terminal to show everything in between at once.
+const HOLD: &str = "\x1b[?2026h";
+const RELEASE: &str = "\x1b[?2026l";
 /// Without animations, a frame is only needed when something happens.
 const IDLE: Duration = Duration::from_secs(60);
+/// The same while something may change by itself, such as a theme on the disk.
+const WATCHING: Duration = Duration::from_secs(1);
 
 enum Event {
     Terminal(event::Event),
@@ -62,14 +74,17 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
     // The screen opens at once and shows something while the engine starts.
     workshop.start_engine(false);
     let mut screen = Screen::open()?;
-    let mut app = App::new(Instant::now(), Settings::load(), workshop.installation.is_some());
+    let mut app = App::new(Instant::now(), Settings::load(), Themes::load(), workshop.installation.is_some());
     app.had_browser = had_browser;
+    app.images = Way::find();
     if !app.settings.skip_opening {
         app.open();
     }
-    let is_connected = play_until_exit(&mut screen.0, &mut app, &events, &mut workshop)?;
+    let mut images = Images::new(app.images);
+    let is_connected = play_until_exit(&mut screen.0, &mut images, &mut app, &events, &mut workshop);
+    stdout().write_all(images.leave().as_bytes())?;
     drop(screen);
-    if !is_connected {
+    if !is_connected? {
         return Ok(Some("The player engine has stopped."));
     }
     // Whoever leaves at once must not leave a starting engine behind, or half of
@@ -94,11 +109,11 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
 /// Returns whether the engine is still there.
 fn play_until_exit(
     terminal: &mut DefaultTerminal,
+    images: &mut Images,
     app: &mut App,
     events: &Receiver<Event>,
     workshop: &mut Workshop,
 ) -> Result<bool> {
-    let theme = &theme::THEMES[0];
     let true_color = theme::has_true_color();
     let mut next_frame = Instant::now();
     let mut is_outdated = true;
@@ -106,16 +121,34 @@ fn play_until_exit(
         let now = Instant::now();
         if is_outdated && now >= next_frame {
             app.advance(now);
-            terminal.draw(|frame| {
-                ui::draw(frame, app, theme);
+            let mut before = String::new();
+            stdout().write_all(HOLD.as_bytes())?;
+            let frame = terminal.draw(|frame| {
+                ui::draw(frame, app);
+                before = images.before(&app.pictures, frame.buffer_mut());
                 if !true_color {
                     theme::reduce_colors(frame.buffer_mut());
                 }
+                // Characters follow that show parts of these pictures.
+                let _ = stdout().write_all(before.as_bytes());
             })?;
-            next_frame = now + if app.opening_progress().is_some() { FAST_FRAME } else { FRAME };
+            let after = images.after(&app.pictures, frame.area.as_size());
+            stdout().write_all(after.as_bytes())?;
+            stdout().write_all(RELEASE.as_bytes())?;
+            stdout().flush()?;
+            next_frame = now
+                + match () {
+                    _ if app.opening_progress().is_some() => FAST_FRAME,
+                    _ if app.motion.is_gliding() => SMOOTH_FRAME,
+                    _ => FRAME,
+                };
             is_outdated = app.is_animated();
         }
-        let wait = if is_outdated { next_frame.saturating_duration_since(Instant::now()) } else { IDLE };
+        let wait = match () {
+            _ if is_outdated => next_frame.saturating_duration_since(Instant::now()),
+            _ if app.is_watchful() => WATCHING,
+            _ => IDLE,
+        };
         let mut event = match events.recv_timeout(wait) {
             Ok(event) => Some(event),
             Err(RecvTimeoutError::Timeout) => None,
@@ -227,6 +260,12 @@ impl Workshop {
             Job::FindLyrics(song) => drop(thread::spawn(move || {
                 let result = lyrics::find(&song).map_err(|error| format!("{error:#}"));
                 report(News::Lyrics { song: song.id, result });
+            })),
+            Job::FindCover(address) => drop(thread::spawn(move || {
+                // Without its cover, a song looks as good as it can.
+                if let Ok(cover) = covers::fetch(&address) {
+                    report(News::Cover(address, Arc::new(cover)));
+                }
             })),
             Job::CheckForUpdate => drop(thread::spawn(move || {
                 let newest = update::newest().map(|version| version.map(|version| version.to_string()));

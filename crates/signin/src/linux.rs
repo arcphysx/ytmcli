@@ -34,10 +34,15 @@ pub fn open(start: &str) {
     show_address(&window, "");
     window.connect_close_request(|_| -> Propagation { exit(0) });
 
+    // Google changes to some of its pages without loading them.
     let titled = window.clone();
-    view.connect_load_changed(move |view, event| {
+    view.connect_uri_notify(move |view| {
+        let host = host(view);
+        let is_refused = view.uri().is_some_and(|address| crate::is_refusal(&address));
+        show_address(&titled, if is_refused { crate::REFUSED } else { &host });
+    });
+    view.connect_load_changed(|view, event| {
         if matches!(event, LoadEvent::Committed | LoadEvent::Finished) {
-            show_address(&titled, &host(view));
             finish_if_signed_in(view);
         }
     });

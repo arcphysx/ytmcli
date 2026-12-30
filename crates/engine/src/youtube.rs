@@ -5,7 +5,7 @@ mod changes;
 use crate::{
     codes::{self, Codes, Shelf},
     mp4,
-    parse::{self, Listing, Member, Song, Visitor},
+    parse::{self, Listing, Member, Visitor},
     parts::{self, Format, Part},
     session::{self, Cookies},
 };
@@ -95,7 +95,7 @@ pub struct YouTube {
     /// Hears about the session after every request.
     report: Box<dyn Fn(Session) + Send + Sync>,
     /// The songs of earlier lists, so that one of them can be shown at once.
-    known: Mutex<HashMap<String, Song>>,
+    known: Mutex<HashMap<String, Track>>,
     /// YouTube's web player with its ID, once it was needed.
     player: Mutex<Option<(String, codes::Player)>>,
     shelf: Shelf,
@@ -281,16 +281,16 @@ impl YouTube {
 
     // ---- What there is to ask ----
 
-    fn remember(&self, songs: &mut [Song]) {
+    fn remember(&self, songs: &mut [Track]) {
         let mut known = lock(&self.known);
         if known.len() > KNOWN {
             known.clear();
         }
         for song in songs {
             // Not every list says what the user likes.
-            let before = known.get(&song.track.id).and_then(|song| song.track.liked);
-            song.track.liked = song.track.liked.or(before);
-            known.insert(song.track.id.clone(), song.clone());
+            let before = known.get(&song.id).and_then(|song| song.liked);
+            song.liked = song.liked.or(before);
+            known.insert(song.id.clone(), song.clone());
         }
     }
 
@@ -300,7 +300,7 @@ impl YouTube {
             return Err(refused("no songs found"));
         }
         self.remember(&mut songs);
-        Ok(songs.into_iter().map(|song| song.track).collect())
+        Ok(songs)
     }
 
     pub fn playlist(&self, id: &str) -> Result<Reply, Failure> {
@@ -314,8 +314,7 @@ impl YouTube {
             shelf.more = more;
         }
         self.remember(&mut shelf.songs);
-        let tracks = shelf.songs.into_iter().map(|song| song.track).collect();
-        Ok(Reply::Playlist { title: shelf.title, visibility: shelf.visibility, tracks })
+        Ok(Reply::Playlist { title: shelf.title, visibility: shelf.visibility, tracks: shelf.songs })
     }
 
     /// The user's own playlists, and those that they have saved.
@@ -447,7 +446,7 @@ fn set_cookies(answer: &Response<Body>) -> Vec<String> {
 /// What the player needs from YouTube Music. Tests have their own.
 pub trait Library: Send + Sync {
     /// What is known about a song from an earlier list.
-    fn known(&self, id: &str) -> Option<Song>;
+    fn known(&self, id: &str) -> Option<Track>;
     fn queue(&self, start: &Start) -> Result<Listing, Failure>;
     /// The next songs of a queue.
     fn more(&self, more: &str) -> Result<Listing, Failure>;
@@ -458,7 +457,7 @@ pub trait Library: Send + Sync {
 }
 
 impl Library for YouTube {
-    fn known(&self, id: &str) -> Option<Song> {
+    fn known(&self, id: &str) -> Option<Track> {
         lock(&self.known).get(id).cloned()
     }
 
@@ -574,7 +573,7 @@ mod live_tests {
     fn similar_songs() {
         let Guest(youtube, _) = &Guest::new("queue");
         let queue = youtube.queue(&Start::Song(SONG.into())).unwrap();
-        assert!(queue.songs.len() > 10 && queue.songs[0].track.id == SONG);
+        assert!(queue.songs.len() > 10 && queue.songs[0].id == SONG);
         let more = youtube.more(&queue.more.unwrap()).unwrap();
         assert!(!more.songs.is_empty());
     }

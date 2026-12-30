@@ -6,7 +6,7 @@ use dispatch2::DispatchQueue;
 use objc2::{
     MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{ProtocolObject, Sel},
+    runtime::{AnyObject, ProtocolObject, Sel},
     sel,
 };
 use objc2_app_kit::{
@@ -14,17 +14,19 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSArray, NSHTTPCookie, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLRequest,
+    NSArray, NSHTTPCookie, NSKeyValueObservingOptions, NSNotification, NSObject,
+    NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
+    ns_string,
 };
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationDelegate, WKUIDelegate, WKWebView, WKWebViewConfiguration,
     WKWebsiteDataStore, WKWindowFeatures,
 };
 use std::{
+    ffi::c_void,
     io::{Read, Write, stdin, stdout},
     process::exit,
-    ptr::NonNull,
+    ptr::{NonNull, null_mut},
     thread,
 };
 
@@ -59,6 +61,22 @@ define_class!(
         }
     }
 
+    impl Watcher {
+        /// Google changes to some of its pages without loading them.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn address_changed(
+            &self,
+            _: Option<&NSString>,
+            view: Option<&AnyObject>,
+            _: Option<&AnyObject>,
+            _: *mut c_void,
+        ) {
+            if let Some(view) = view.and_then(|view| view.downcast_ref()) {
+                show_address(view);
+            }
+        }
+    }
+
     unsafe impl WKUIDelegate for Watcher {
         /// Some companies open their own sign-in page in another window. Here, it
         /// takes the place of Google's.
@@ -80,7 +98,11 @@ define_class!(
 /// The user can check who gets the password.
 fn show_address(view: &WKWebView) {
     if let Some(window) = view.window() {
-        window.setSubtitle(&NSString::from_str(&host(view)));
+        // SAFETY: A plain getter, called on the main thread.
+        let path = unsafe { view.URL() }.and_then(|address| address.path()).map(|path| path.to_string());
+        let host = host(view);
+        let is_refused = path.is_some_and(|path| crate::is_refusal(&path));
+        window.setSubtitle(&NSString::from_str(if is_refused { crate::REFUSED } else { &host }));
     }
 }
 
@@ -130,6 +152,8 @@ pub fn open(start: &str) {
         view.setCustomUserAgent(Some(&NSString::from_str(ytmcli_protocol::SAFARI)));
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*watcher)));
         view.setUIDelegate(Some(ProtocolObject::from_ref(&*watcher)));
+        let options = NSKeyValueObservingOptions::empty();
+        view.addObserver_forKeyPath_options_context(&watcher, ns_string!("URL"), options, null_mut());
 
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable

@@ -1,7 +1,7 @@
 <h1 align="center">ytmcli</h1>
 
 <p align="center">
-  YouTube Music in your terminal, with the looks of an eighties cassette deck.
+  YouTube Music in your terminal, with the looks of an eighties stereo.
 </p>
 
 <p align="center">
@@ -77,7 +77,8 @@ ytm uninstall
 
 It shows what it will remove and asks before it does: the app and its command,
 your settings, the sign-in with its keychain entry if there is one, and the lines for
-the tab key. Your Google account and your playlists stay as they are.
+the tab key. Your Google account and your playlists stay as they are, and so do themes
+that you have made yourself.
 
 ## Benchmark
 
@@ -133,11 +134,10 @@ the sound and plays it.
 
 - **It only plays.** ytmcli saves no music to your disk. The better sound of Premium is
   only there for accounts that have it.
-- **Your password stays with Google.** You sign in on Google's own page, in a
-  window with the browser that your system brings along. Its title says which site you
-  are on. ytmcli only takes YouTube's cookies from it when you are done, not your
+- **Your password stays with Google.** You sign in on Google's own page, in your own
+  browser. ytmcli only takes YouTube's cookies from it when you are done, not your
   password. Whoever has these cookies is signed in as you, so ytmcli shows them to
-  nobody but YouTube.
+  nobody but YouTube. [Signing in](#signing-in) says how this works.
 - **You choose how a Mac keeps your sign-in.** ytmcli asks when you sign in. A
   private folder is the default and never asks for a password. The keychain also
   protects copies of your files, such as backups, but macOS then asks for your
@@ -149,7 +149,8 @@ the sound and plays it.
   five seconds appears in your YouTube Music history, as it does everywhere else.
 - **It talks to two other places, and says so.** It asks GitHub whether there is
   a new version, unless you turn that off. When you open the lyrics tab, it asks
-  [LRCLIB](https://lrclib.net) for the lyrics of the song.
+  [LRCLIB](https://lrclib.net) for the lyrics of the song. Covers come from Google's
+  picture servers, which are not told who you are.
 - **It is made with Rust.** The one exception is YouTube's: addresses of its best
   sound need codes, and the recipe for these is JavaScript. ytmcli runs it with a tiny
   engine that can calculate, but reach neither your files nor the internet.
@@ -163,8 +164,7 @@ ytmcli is not made or endorsed by Google or YouTube.
 
 ```sh
 ytm                    # the full-screen player
-ytm login              # sign in with Google, in a window
-ytm login --paste      # use the sign-in of your own browser instead
+ytm login              # sign in with Google, in your browser
 ytm logout             # sign out and forget everything about the account
 
 ytm play get lucky     # play the best match
@@ -176,6 +176,7 @@ ytm playlist road trip # play one of your playlists by name
 ytm add road trip      # put the current song into it
 ytm like               # like the current song
 ytm lyrics             # print the words of the current song
+ytm theme nord         # other colours
 ytm status --json      # for scripts and status bars
 ytm quit               # stop the music and the background player
 ```
@@ -204,6 +205,9 @@ In the full-screen player, everything can be clicked, and `?` shows the keys:
 | `x` `z` | take a song out of a playlist, put it back |
 | `J` `K` | move a song down, up in a playlist |
 | `f` | lyrics: follow the music again |
+| `m` | cassette, record player, CD player, DJ board |
+| `C` | show the cover of the album, or the player again |
+| `t` | themes |
 | `i` `o` | sign in with Google, sign out |
 | `,` | settings |
 | `u` | update ytmcli |
@@ -217,6 +221,55 @@ Your keyboard's **media keys** and your headphones' buttons control the music
 too, whichever window is in front. So does the **Touch Bar** of older MacBooks,
 through its Now Playing button. If the Touch Bar shows function keys instead,
 iTerm2 labels them with what they do in ytmcli.
+
+### Players and covers
+
+The deck can play your music in four ways: from a **cassette** with the cover of the album
+on its shell, on a **record player** whose arm follows the song, in a **CD player**, or on
+a **DJ board**, where the next song already waits on the other turntable. `m` or a click on
+its name changes it.
+
+**Point at it with the mouse to see the whole cover.** `C`, the button above it or a click
+on the picture keep the cover there, and send it away again. In Ghostty, Kitty, iTerm2 and
+WezTerm, it is a sharp picture. Other terminals, and all of them inside tmux, get a version
+made of coloured blocks. The settings (`,`) can choose that one everywhere.
+
+The player needs a window with at least 84 columns and 24 rows, and is larger from 96
+columns and 35 rows.
+
+### Themes
+
+`t` shows the themes, and everything takes on the colours of the selected one at once.
+`enter` keeps it. In the shell, that is `ytm themes` and `ytm theme nord`.
+
+Everybody can make a theme, because it is one small file with colours:
+
+```sh
+ytm themes new "My theme"
+```
+
+[themes/README.md](themes/README.md) says what the colours are for, and how your theme
+becomes part of ytmcli for everyone.
+
+### Signing in
+
+`i` or `ytm login` opens Google's page in Brave, Chrome, Edge, Chromium or Vivaldi, with
+an empty profile that knows nothing about you. Nothing controls the browser while you
+sign in. It closes by itself within half a minute after that. Then ytmcli takes YouTube's
+cookies from the profile and deletes it.
+
+There are two other ways:
+
+```sh
+ytm login --paste     # copy the sign-in of any browser, also on another computer
+ytm login --window    # use a small window of ytmcli's own
+```
+
+ytmcli uses its own window by itself if you have none of these browsers. Google refuses
+such windows for some accounts and says that "this browser or app may not be secure".
+Then use another way.
+
+To use another browser made from Chromium, set `YTMCLI_BROWSER` to its program.
 
 ### Playlists and likes
 
@@ -301,9 +354,11 @@ ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm
 ### Linux
 
 - The music plays through PipeWire or PulseAudio, and through ALSA without them.
-- ytmcli needs no graphical session, except for the sign-in window. That also needs
-  WebKitGTK: `libwebkitgtk-6.0-4` on Debian and Ubuntu, `webkitgtk6.0` on Fedora,
-  `webkitgtk-6.0` on Arch. Without either, use `ytm login --paste`.
+- ytmcli needs no graphical session, except for signing in. Without one, use
+  `ytm login --paste`.
+- Browsers from Snap can't be used to sign in, because they can't see ytmcli's folder.
+- Its own sign-in window needs WebKitGTK: `libwebkitgtk-6.0-4` on Debian and Ubuntu,
+  `webkitgtk6.0` on Fedora, `webkitgtk-6.0` on Arch.
 - Some systems, such as Ubuntu 24.04, block the sandbox that protects you from
   web pages, and the sign-in window does not open without it. The installer offers a
   solution: a file, `/etc/apparmor.d/ytmcli`, that lets programs in ytmcli's folder
@@ -374,13 +429,14 @@ stop commits that contain secrets, or your computer's or your own name.
 
 | Folder | Contains |
 | --- | --- |
-| `crates/ytmcli` | the terminal program: commands, full-screen player, themes |
+| `crates/ytmcli` | the terminal program: commands, full-screen player, covers |
 | `crates/engine` | the background player. When YouTube changes something, `youtube.rs` and `parse.rs` are the files to fix |
-| `crates/signin` | the window where you sign in with Google |
+| `crates/signin` | ytmcli's own window to sign in with Google |
 | `crates/protocol` | the messages between ytmcli and its background player |
+| `themes` | the colours. [Add yours!](themes/README.md) |
 | `xtask` | builds, packages, signs and publishes everything, and shows the statistics |
 
-Your settings and your Google session live in `~/Library/Application Support/ytmcli` on
+Your settings, your own themes and your Google session live in `~/Library/Application Support/ytmcli` on
 macOS and `~/.local/share/ytmcli` on Linux.
 
 ## License

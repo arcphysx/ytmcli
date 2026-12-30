@@ -1,0 +1,21 @@
+#:schema ./schema.json
+name = "Amber Screen"
+author = "Arcphysx"
+about = "An office computer that nobody ever switched off"
+
+[colors]
+background = "#140c04"
+panel = "#1d1207"
+line = "#6b4312"
+text = "#ffc65c"
+muted = "#b98235"
+accent = "#ff9d1e"
+detail = "#e8a94a"
+display = "#ffd98a"
+good = "#ffcf5e"
+warning = "#ff7a45"
+selection = "#4a2c0a"
+gradient = ["#8a5410", "#c87a16", "#ff9d1e", "#ffdf9b"]
+
+key = "#f0b24d"
+ink = "#1d1207"

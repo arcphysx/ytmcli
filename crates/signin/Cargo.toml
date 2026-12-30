@@ -37,6 +37,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSEnumerator",
     "NSGeometry",
     "NSHTTPCookie",
+    "NSKeyValueObserving",
     "NSNotification",
     "NSString",
     "NSURL",
