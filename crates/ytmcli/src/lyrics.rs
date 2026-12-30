@@ -5,6 +5,7 @@
 //! away the song. For songs that it doesn't know, there are the words that YouTube
 //! Music has. Those have no timing, and guessing it works badly.
 
+use crate::language::say;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::time::Duration;
@@ -60,14 +61,15 @@ impl Words {
             let longest = if text.is_empty() { f64::MAX } else { 4.0 + text.chars().count() as f64 / 4.0 };
             Line { start, end: end.clamp(start, start + longest), text }
         });
-        Self { lines: lines.collect(), is_timed: true, source: "Source: LRCLIB".into(), length_off }
+        Self { lines: lines.collect(), is_timed: true, source: say::lyrics::source("LRCLIB"), length_off }
     }
 
     /// Only to read, because nobody knows when the lines are sung.
     pub fn plain(lyrics: &Lyrics) -> Self {
         let lines = lyrics.lines.iter().take(LINES).map(|text| Line { start: 0.0, end: 0.0, text: shortened(text) });
-        let source = if lyrics.source.is_empty() { "Source: YouTube Music" } else { &lyrics.source };
-        Self { lines: lines.collect(), is_timed: false, source: source.into(), length_off: 0.0 }
+        let source = lyrics.source.strip_prefix("Source: ").unwrap_or(&lyrics.source);
+        let source = say::lyrics::source(if source.is_empty() { "YouTube Music" } else { source });
+        Self { lines: lines.collect(), is_timed: false, source, length_off: 0.0 }
     }
 
     /// The last line that has begun.
@@ -160,9 +162,9 @@ pub fn find(song: &Song) -> Result<Vec<Words>> {
         .query("track_name", title)
         .query("artist_name", artist)
         .call()
-        .context("LRCLIB can't be reached")?;
+        .context(say::errors::lrclib_offline())?;
     let text = answer.body_mut().with_config().limit(8 << 20).read_to_string()?;
-    let candidates: Vec<Candidate> = serde_json::from_str(&text).context("LRCLIB sent something unknown")?;
+    let candidates: Vec<Candidate> = serde_json::from_str(&text).context(say::errors::lrclib_odd())?;
     Ok(fitting(candidates, song.length))
 }
 

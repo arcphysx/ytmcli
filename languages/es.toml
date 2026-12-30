@@ -1,0 +1,670 @@
+# Everything that ytmcli says, in Spanish. en.toml has the same in English.
+# README.md in this folder says how to make one.
+#
+# - Translate what is between the quotes. What is before the "=" stays as it is.
+# - Words in braces, such as {song}, are filled in later. Keep them, in any order.
+# - Commands (`ytm login`), single keys (press i) and names (YouTube Music) stay as they are.
+
+# How the people who speak the language call it, and how it is called in English.
+name = "Español"
+english = "Spanish"
+# Who has translated or checked it, under names that everyone may see.
+translators = []
+
+# Keys on the keyboard, as they are written there.
+[keys]
+space = "espacio"
+enter = "enter"
+esc = "esc"
+
+# ---- The full-screen player ----
+
+# The line at the top. Short words show more of it in a small window.
+[tabs]
+search = "BUSCAR"
+queue = "COLA"
+playlists = "PLAYLISTS"
+lyrics = "LETRA"
+
+[header]
+settings = "AJUSTES"
+help = "AYUDA"
+# Buttons for a new version of ytmcli.
+update = "ACTUALIZAR"
+restart = "REINICIAR"
+# A lamp for the account. The first one is for the start, like a radio that looks for a station.
+loading = "SINTONIZANDO"
+guest = "INVITADO"
+signed_in = "CONECTADO"
+premium = "PREMIUM"
+offline = "SIN CONEXIÓN"
+window_open = "MIRA LA VENTANA"
+# Buttons beside it.
+sign_in = "ENTRAR"
+sign_out = "SALIR"
+show_window = "VER"
+
+# The animation at the start, which looks like an old video tape.
+[opening]
+play = "PLAY"
+tagline = "YOUTUBE MUSIC EN TU TERMINAL"
+ready = "LISTO"
+skip = "cualquier tecla lo salta"
+
+# The deck with the cassette, which looks like a stereo from the eighties.
+[deck]
+name = "ESTÉREO {player}"
+# The four players.
+cassette = "CASETERA"
+record = "TOCADISCOS"
+disc = "REPRODUCTOR DE CD"
+decks = "MESA DE DJ"
+# Stands before the name of ytmcli's author.
+by = "por"
+# A button that shows the cover of the album.
+cover = "PORTADA"
+# Lamps.
+stopped = "PARADO"
+playing = "SONANDO"
+paused = "EN PAUSA"
+shuffle = "ALEATORIO"
+repeat = "REPETIR"
+repeat_all = "REPETIR TODO"
+repeat_one = "REPETIR UNA"
+# Keys.
+back = "ATRÁS"
+play = "PLAY"
+pause = "PAUSA"
+next = "SIGUE"
+# The same as shuffle and repeat, for small windows.
+shuffle_short = "ALEAT"
+repeat_short = "REPET"
+volume = "VOL"
+loading = "Cargando…"
+# While there is no song.
+empty = "No hay nada puesto"
+empty_hint = "Pulsa / y busca una canción"
+# Inside of the empty cassette deck.
+insert = "PON MÚSICA"
+# Below the two records of the DJ board: what the record there is doing.
+on_air = "SUENA"
+on_pause = "PAUSA"
+no_record = "VACÍO"
+leaving = "SALE"
+coming = "ENTRA"
+
+[lists]
+up_next = "A CONTINUACIÓN"
+your_playlists = "TUS PLAYLISTS"
+themes = "TEMAS"
+languages = "IDIOMAS"
+search_empty = "Pulsa / para buscar"
+welcome = "Busca una canción o un artista en YouTube Music."
+# Stands before the name of ytmcli's author.
+made_by = "hecho por"
+queue_empty = "La cola está vacía. Las canciones aparecen aquí cuando suena algo."
+playlists_loading = "Cargando tus playlists…"
+playlists_window = "Inicia sesión en la otra ventana para continuar."
+playlists_guest = "Inicia sesión con Google para ver tus playlists."
+playlists_offline = "Esperando a YouTube Music."
+no_playlists = "Todavía no tienes playlists."
+new_playlist = "NUEVA PLAYLIST"
+playlist_empty = "Aún no hay canciones. Elige una en otro sitio y pulsa a para añadirla."
+nothing = "Aquí no hay nada."
+# For themes and languages: who made them, and a mark for those that the user has made.
+author = "por {author}"
+yours = "tuyo"
+# Stands behind a language that a computer has translated.
+unchecked = "nadie lo ha revisado aún"
+theme_hint = "Crea el tuyo: {command}"
+language_hint = "Corrige uno o añade el tuyo: {command}"
+# The first entry in the list of languages.
+automatic = "Automático"
+automatic_about = "el idioma de este equipo"
+too_small = "Agranda un poco esta ventana, por favor."
+
+# What the keys do, in the line at the bottom. As short as possible.
+[footer]
+play = "play"
+pause = "pausa"
+next = "siguiente"
+help = "ayuda"
+leave = "salir, sigue sonando"
+quit = "parar y salir"
+search = "buscar"
+add = "a una playlist"
+open = "abrir"
+play_all = "todo"
+new = "nueva"
+change = "cambiar"
+delete = "eliminar"
+take_out = "quitar"
+move_song = "mover"
+back = "atrás"
+done = "listo"
+cancel = "cancelar"
+keep_theme = "usar este tema"
+keep_language = "usar este idioma"
+sing = "cantar desde aquí"
+follow = "seguir"
+
+# What the user is waiting for.
+[busy]
+searching = "Buscando…"
+playlists = "Cargando tus playlists…"
+opening = "Abriendo la playlist…"
+starting = "Poniendo la música…"
+saving = "Guardando…"
+
+# The list of all keys.
+[help]
+play = "reproducir o pausar"
+skip = "canción siguiente, anterior"
+seek = "10 segundos atrás, adelante"
+volume = "volumen"
+shuffle = "aleatorio, repetir"
+search = "buscar"
+choose = "elegir y reproducir"
+play_all = "reproducir toda la playlist"
+follow = "letra: seguir la música"
+like = "me gusta, añadir a playlist"
+like_playing = "lo mismo con lo que suena"
+playlists = "playlist nueva, cambiar una"
+take_out = "quitar, devolver, mover"
+tabs = "de buscar a letra"
+sign_in = "iniciar, cerrar sesión"
+settings = "ajustes"
+player = "otro reproductor arriba"
+cover = "la portada del álbum"
+looks = "temas, idiomas"
+update = "actualizar ytmcli"
+browser = "YouTube Music en el navegador"
+leave = "salir, la música sigue"
+quit = "parar la música y salir"
+function_keys = "las pestañas, también al escribir"
+music_keys = "atrás, play, siguiente"
+note = "Las teclas multimedia y el ratón también funcionan."
+unofficial = "Sin relación con YouTube."
+
+[dialogs]
+cancel = "CANCELAR"
+close = "CERRAR"
+
+[sign_out]
+question = "¿Cerrar la sesión de tu cuenta de Google?"
+about = "ytmcli la olvida y la música se para."
+
+# Where a Mac keeps the sign-in.
+[keychain]
+title = "TU INICIO DE SESIÓN"
+question = "¿Dónde debe guardar ytmcli tu inicio de sesión de Google?"
+folder = "Carpeta privada"
+folder_about = "Nunca pide una contraseña. Las otras cuentas de este Mac no pueden leerla, pero los programas que ejecutes sí podrían."
+keychain = "Llavero de macOS"
+keychain_about = "También protege los archivos copiados, como las copias de seguridad. macOS pide tu contraseña después de cada actualización."
+recommended = "RECOMENDADO"
+stops_and_opens = "Esto para la música y abre la ventana de inicio de sesión."
+stops = "Esto para la música y vacía la cola."
+enter_opens = "enter abre la ventana de inicio de sesión, esc cancela"
+enter_keeps = "enter lo deja así, esc cancela"
+
+[settings]
+on = "SÍ"
+off = "NO"
+player = "Reproductor"
+player_about = "Lo que toca la música arriba a la izquierda. Un clic en su nombre también lo cambia."
+theme = "Tema"
+theme_about = "Los colores de todo. También puedes crear los tuyos: {command}"
+language = "Idioma"
+language_about = "Lo que habla ytmcli. También puedes corregir un idioma o añadir el tuyo: {command}"
+automatic = "AUTOMÁTICO"
+sharp_covers = "Portadas nítidas"
+sharp_covers_about = "Muestra los álbumes como imágenes de verdad, que tu terminal sabe mostrar. {off} los dibuja con caracteres."
+updates = "Versiones nuevas"
+updates_ask = "PREGUNTAR"
+updates_automatic = "AUTOMÁTICO"
+updates_about = "{ask} muestra una pregunta, {automatic} las instala en segundo plano, {off} no las busca nunca."
+updates_impossible = "Esta copia se compiló desde su código y no puede reemplazarse sola. Esto es para copias instaladas."
+opening = "Animación de inicio"
+opening_about = "Se ve mientras arranca ytmcli. Cualquier tecla la salta."
+sign_in = "Sesión de Google"
+sign_in_about = "Dónde guarda ytmcli tu inicio de sesión de Google en este Mac. Si lo cambias, inicias sesión una vez más."
+keys = "enter cambia, esc cierra"
+
+[update]
+unpacking = "Descomprimiendo la versión {version}…"
+downloading = "Descargando la versión {version}…"
+restarts = "ytmcli se reinicia solo cuando termina."
+hide = "OCULTAR"
+news = "¡Ya está aquí la versión {version}!"
+about = "Tienes la {version}. Todo se instala solo."
+now = "ACTUALIZAR AHORA"
+later = "MÁS TARDE"
+always = "Instalar siempre las versiones nuevas"
+
+# The dialogs about playlists.
+[playlists]
+add_title = "AÑADIR A UNA PLAYLIST"
+looking = "Buscando tus playlists…"
+in_there = "ya está"
+only_you = "Solo tú la verás. Puedes cambiarlo más tarde."
+first_song = '"{song}" será su primera canción.'
+until_now = "Hasta ahora: {name}"
+create = "CREAR"
+rename = "RENOMBRAR"
+name = "Nombre"
+change_title = "CAMBIAR PLAYLIST"
+who = "¿Quién puede ver {playlist}?"
+nobody = "Solo tú"
+link = "Cualquiera que tenga el enlace"
+everyone = "Todo el mundo"
+now = "AHORA"
+delete = "ELIMINAR"
+delete_question = "¿Eliminar {playlist}?"
+delete_about = "No se puede deshacer. Las canciones no se borran."
+leave = "QUITAR"
+leave_question = "¿Quitar {playlist} de tu biblioteca?"
+leave_about = "Es de otra persona y sigue en YouTube Music."
+# How many songs a new playlist has.
+one_song = "1 canción"
+no_songs = "Aún sin canciones"
+
+# The karaoke stage.
+[lyrics]
+title = "KARAOKE"
+nothing_plays = "Pon una canción para cantarla."
+waiting = "Esperando la canción…"
+looking = "Buscando la letra…"
+try_again = "Pulsa 4 para volver a intentarlo."
+none = "No hay letra para esta canción."
+none_about = "Ni LRCLIB ni YouTube Music la tienen."
+no_timing = "Esta canción no tiene tiempos, así que la letra no sigue la música."
+no_timing_because = "{reason}, así que la letra no sigue la música. Pulsa 4 para volver a intentarlo."
+scroll = "Desplázate con ↑ ↓ o con el ratón."
+source = "Fuente: {name}"
+
+# News in the line at the bottom. They disappear after a few seconds.
+[news]
+macos_asks = 'Puede que macOS esté pidiendo tu contraseña. Elige "Permitir siempre" para seguir.'
+no_browser_inside = "ytmcli ya funciona sin navegador. Pulsa i para iniciar sesión una vez más."
+signed_out = "Has cerrado la sesión."
+nobody_signed_in = "Nadie ha iniciado sesión. Pulsa i para volver a intentarlo, o mira otras formas en `ytm login --help`."
+window_open = "Inicia sesión en la ventana nueva. Se cierra sola en menos de medio minuto."
+installed = "La versión {version} está instalada. Pulsa u para reiniciar con ella, o sigue escuchando."
+update_failed = "La actualización ha fallado: {reason}"
+not_saved = "No se pueden guardar tus ajustes: {reason}"
+no_browser = "No se ha abierto ningún navegador. La dirección es {address}"
+newest = "Tienes la versión más reciente."
+no_volume = "Primero pon algo y luego ajusta el volumen."
+already_signed_in = "Ya has iniciado sesión. Pulsa o para cerrarla."
+new_place = "Preparando el nuevo lugar para tu inicio de sesión…"
+not_signed_in = "No has iniciado sesión. Pulsa i para hacerlo."
+signing_out = "Cerrando la sesión…"
+opening = "Abriendo {address} en tu navegador…"
+player_too_large = "Se ve en una ventana más grande: {player}"
+no_cover = "Sin canción no hay portada. Pulsa / para buscar una."
+cover_too_large = "La portada necesita una ventana más grande."
+theme_kept = "Tema elegido: {theme}."
+language_kept = "ytmcli ahora habla {language}."
+later = "De acuerdo. Pulsa u cuando quieras actualizar."
+no_theme = "{file} no es un tema. {problem}"
+no_language = "{file} no es un idioma. {problem}"
+built_from_source = "Esta copia se compiló desde su código, así que no puede actualizarse sola."
+looking_for_update = "Buscando una versión nueva…"
+nothing_to_play = "Todavía no hay nada que reproducir. Pulsa / para buscar."
+needs_account = 'Las playlists y los "me gusta" necesitan una cuenta. Pulsa i para iniciar sesión.'
+choose_song = "Primero elige una canción."
+liked = '"{song}" ya está en tu Liked Music.'
+unliked = '"{song}" ya no está en tu Liked Music.'
+is_back = '"{song}" ha vuelto.'
+nothing_to_put_back = "No hay nada que devolver."
+already_in = '"{song}" ya estaba en {playlist}.'
+added = '"{song}" ahora está en {playlist}.'
+taken_out = '"{song}" ya no está en {playlist}. Pulsa z para devolverla.'
+not_yours = "Esta playlist es de otra persona."
+open_first = "Primero abre una de tus playlists y luego mueve sus canciones."
+cannot_move = "Las canciones de esta playlist no se pueden mover."
+choose_playlist = "Primero elige una de tus playlists. Pulsa 3 para verlas."
+fixed_playlist = "YouTube Music gestiona esta playlist. Solo puedes cambiar sus canciones."
+cannot_change = "{playlist} es de otra persona, así que no puedes cambiarla."
+deleted = "{playlist} se ha eliminado."
+left = "{playlist} ya no está en tu biblioteca."
+renamed = "Ahora se llama {name}."
+created_with = '"{song}" es la primera canción de {playlist}.'
+created = "{playlist} está lista para su primera canción."
+shown_to_nobody = "Ahora solo tú puedes ver {playlist}."
+shown_to_link = "Ahora cualquiera que tenga el enlace puede ver {playlist}."
+shown_to_everyone = "Ahora todo el mundo puede ver {playlist}."
+
+# ---- The commands ----
+
+# What `ytm --help` and the tab key say about each command.
+[usage]
+about = "YouTube Music en tu terminal"
+about_more = "Sin ningún comando, abre el reproductor a pantalla completa. Los comandos controlan la misma música desde cualquier terminal."
+credit = "Hecho por Arcphysx. Sin relación con YouTube ni Google."
+usage = "Uso:"
+commands = "Comandos"
+arguments = "Argumentos"
+options = "Opciones"
+help = "Muestra esta ayuda"
+help_command = "Muestra la ayuda de un comando"
+version = "Muestra la versión"
+play = "Reproduce una canción o continúa después de una pausa"
+pause = "Pausa la música"
+toggle = "Pausa o continúa"
+next = "Reproduce la canción siguiente"
+prev = "Reproduce la canción anterior"
+seek = "Salta a un momento (90, 1:30) o unos segundos (+10, -10)"
+volume = "Muestra el volumen o lo cambia (40, +5, -5)"
+shuffle = "Mezcla la cola"
+repeat = "Cambia entre no repetir, repetir todo y repetir una"
+search = "Lista las canciones que coinciden"
+queue = "Lista la cola"
+lyrics = "Muestra la letra de la canción actual"
+like = 'Marca con "me gusta" la canción que suena'
+like_song = "Marca la que mejor coincide con estas palabras"
+unlike = 'Quita el "me gusta"'
+unlike_song = "Lo quita de la que mejor coincide con estas palabras"
+add = "Añade la canción que suena a una de tus playlists"
+add_song = "Añade la que mejor coincide con estas palabras"
+remove = "Quita la canción que suena de una de tus playlists"
+remove_song = "Quita la canción con estas palabras en el título o el artista"
+playlists = "Lista tus playlists o las cambia"
+playlists_show = "Lista las canciones de una playlist"
+playlists_create = "Crea una playlist que solo tú puedes ver"
+playlists_rename = 'Da otro nombre a una playlist: rename "Road trip" "Trips"'
+playlists_share = 'Elige quién puede ver una playlist: share "Road trip" link'
+playlists_with = "Solo tú, quienes tengan el enlace o todo el mundo"
+playlists_delete = "Elimina una playlist"
+playlist = "Reproduce una de tus playlists por su nombre"
+theme = "Elige los colores del reproductor por su nombre"
+themes = "Lista los temas o crea el tuyo"
+themes_new = 'Empieza un tema propio: new "My theme"'
+themes_author = "Quién lo ha hecho, con un nombre que todos puedan ver"
+themes_check = "Comprueba si un tema está completo y se lee bien"
+themes_file = "El nombre de tu tema o un archivo"
+language = "Elige el idioma por su nombre, o auto para el de este equipo"
+languages = "Lista los idiomas o añade uno"
+languages_new = "Empieza o corrige una traducción: new de"
+languages_code = "El código del idioma, como de o pt-BR"
+languages_check = "Comprueba si una traducción está completa y en orden"
+languages_file = "El código del idioma o un archivo"
+status = "Muestra lo que suena"
+status_json = "Lo muestra en JSON, para scripts"
+login = "Inicia sesión con Google en tu navegador"
+login_paste = "Copia el inicio de sesión desde cualquier navegador"
+login_window = "Usa la ventana propia de ytmcli aunque haya un navegador para esto"
+logout = "Cierra la sesión y olvida la cuenta de Google"
+window = "Abre el propio YouTube Music en tu navegador"
+quit = "Para la música y el reproductor en segundo plano"
+update = "Instala la versión más reciente de ytmcli"
+completions = "Haz que el tabulador complete estos comandos en tu shell"
+completions_shell = "Muestra las reglas para esta shell en vez de configurarla"
+uninstall = "Elimina ytmcli de este equipo"
+yes = "No preguntar antes"
+
+# What the commands answer.
+[commands]
+starting = "Iniciando YouTube Music…"
+no_browser_inside = "Esta versión funciona sin navegador. Si tenías la sesión iniciada, ejecuta `ytm login` una vez más."
+liked = "{song} ya está en tu Liked Music."
+unliked = "{song} ya no está en tu Liked Music."
+added = "{song} ahora está en {playlist}."
+taken_out = "{song} ya no está en {playlist}."
+seen_by_nobody = "solo tú puedes verla"
+seen_by_link = "puede verla cualquiera que tenga el enlace"
+seen_by_everyone = "puede verla todo el mundo"
+created = "{playlist} está lista. Solo tú puedes verla."
+renamed = "{playlist} ahora se llama {name}."
+shown_to_nobody = "Solo tú puedes ver {playlist}."
+shown_to_link = "Cualquiera que tenga el enlace puede ver {playlist}."
+shown_to_everyone = "Todo el mundo puede ver {playlist}."
+# Stands behind every question. The capital letter is what enter alone means. y works in every language.
+yes_or_no = "[s/N]"
+# Every answer that means yes, in small letters, with a space in between.
+yes = "s sí si y yes"
+delete_question = "¿Eliminar {playlist}? No se puede deshacer. Canciones que contiene: {count}."
+nothing_changed = "No ha cambiado nada."
+deleted = "{playlist} se ha eliminado."
+not_running = "ytmcli no está en marcha."
+nothing_plays = "No suena nada."
+playing = "Suena: {song}"
+paused = "En pausa: {song}"
+volume = "volumen {volume}"
+repeat_all = "repetir todo"
+repeat_one = "repetir una"
+loading = "YouTube Music se está cargando."
+guest = "Sin sesión iniciada."
+premium = "Sesión iniciada, con YouTube Music Premium."
+signed_in = "Sesión iniciada."
+window_open = "La ventana de inicio de sesión está abierta."
+offline = "No se puede conectar con YouTube Music."
+how_to_paste = """
+Tu propio navegador puede iniciar sesión para ytmcli:
+
+  1  Abre una ventana privada e inicia sesión en https://music.youtube.com
+  2  Abre ahí las herramientas de desarrollo y su pestaña Network. Filtra por "browse"
+  3  Haz clic en Explore. Luego clic derecho en la línea nueva y elige Copy > Copy as cURL
+     (en Windows: Copy as cURL (bash))
+  4  Cierra la ventana sin cerrar la sesión, o Google terminará pronto este inicio de sesión
+
+Pégalo aquí. Por tu seguridad, no se ve."""
+already_signed_in = "Ya has iniciado sesión."
+now_signed_in = "Has iniciado sesión."
+window_opened = "Inicia sesión en la ventana que se ha abierto. Se cierra sola medio minuto después, como mucho."
+recommended = "(recomendado)"
+choose_place = "Elige 1 o 2"
+now_signed_out = "Has cerrado la sesión."
+not_signed_in = "No has iniciado sesión."
+newest = "Tienes la versión más reciente, la {version}."
+installed = "ytmcli {version} está instalado."
+engine_stopped = "El motor del reproductor se ha parado."
+keeps_playing = "La música sigue sonando. `ytm` vuelve a abrir esta pantalla, `ytm quit` la para."
+
+# The commands about themes and languages.
+[own]
+themes_help = "`ytm theme <name>` elige uno, `ytm themes new <name>` empieza el tuyo."
+theme_kept = "Tema elegido: {theme}. El reproductor lo mostrará la próxima vez que se abra."
+theme_file = "Tu tema está en {file}"
+theme_steps = """
+1. Elígelo: pulsa t en el reproductor o ejecuta `ytm theme {id}`.
+2. Cambia sus colores en cualquier editor. El reproductor los muestra en cuanto guardas.
+3. Comprueba que todo se lee bien: `ytm themes check {id}`.
+4. Compártelo con todos: {address}"""
+theme_in_order = "{theme} está en orden. Compártelo con todos: {address}"
+languages_help = "`ytm language <name>` elige uno, `ytm language auto` el de este equipo."
+languages_help_new = "`ytm languages new <code>` corrige uno o añade el tuyo."
+translated = "{percent}% traducido"
+language_kept = "ytmcli ahora habla {language}."
+language_file = "Tu traducción está en {file}"
+language_steps = """
+1. Elígela: pulsa L en el reproductor o ejecuta `ytm language {id}`.
+2. Tradúcela en cualquier editor. El reproductor la muestra en cuanto guardas.
+3. Comprueba que todo está en orden: `ytm languages check {id}`.
+4. Compártela con todos: {address}"""
+language_in_order = "{language} está en orden. Compártelo con todos: {address}"
+still_english = "Todavía en inglés: {texts}"
+
+[uninstall]
+nothing = "No hay nada que eliminar."
+intro = "Esto elimina ytmcli de este equipo:"
+stays = "Tu cuenta de Google, tus playlists y tu música se quedan como están."
+own_files = "Lo que has creado tú se queda en {folder}."
+question = "¿Eliminar todo esto?"
+nothing_removed = "No se ha eliminado nada."
+done = "La cinta está fuera. ytmcli se ha ido. ¡Gracias por escuchar!"
+from_source = "Esta copia se compiló desde su código. Se queda en {folder}."
+also_holds = "{folder} se queda, porque también contiene: {files}"
+# What each entry in the list of traces is.
+keychain = "protege tu inicio de sesión de Google"
+home = "tus ajustes y tu inicio de sesión de Google"
+cache = "cosas que se pueden volver a descargar"
+leftovers = "restos de la ventana de inicio de sesión"
+tab_key = "las líneas para el tabulador"
+sandbox = "para el sandbox de la ventana de inicio de sesión (pide tu contraseña)"
+search_path = "la entrada que encuentra ytm"
+command = "el comando"
+app = "la aplicación"
+temporary_files = "archivos temporales"
+in_keychain = '"{name}" en el llavero de macOS'
+
+# `ytm completions`, which lets the tab key complete the commands.
+[shell]
+power_line = "Pon esta línea en el archivo de inicio de PowerShell y el tabulador completará los comandos de ytm:"
+power_file = "`notepad $PROFILE` abre ese archivo. PowerShell solo lo lee si se permiten los scripts."
+already = "El tabulador ya completa los comandos de ytm, gracias a {file}."
+done = "El tabulador ahora completa los comandos de ytm en cada terminal nueva. Está configurado en {file}."
+this_terminal = "Para usarlo también en esta terminal, ejecuta: {command}"
+not_found = "Tu shell aún no encuentra `ytm`, porque esta copia no está instalada. Crea un enlace:"
+
+# ---- What can go wrong ----
+
+# These follow "ytm: " or a colon, so they begin with a small letter and have no full stop.
+[errors]
+no_terminal = "el reproductor necesita una terminal. Mira `ytm --help`"
+nothing_plays = "no suena nada"
+nothing_plays_hint = "no suena nada. Prueba `ytm play <song>`"
+nothing_plays_song = "no suena nada. Indica una canción con --song"
+no_songs = "no se han encontrado canciones"
+queue_empty = "la cola está vacía"
+no_playlist = 'no tienes ninguna playlist llamada "{name}"'
+several_playlists = '"{name}" coincide con varias playlists: {playlists}'
+same_playlists = 'tienes varias playlists llamadas "{name}". Elige una en el reproductor a pantalla completa'
+not_yours = "{playlist} no es tuya, así que no se puede cambiar"
+already_in = "{song} ya está en {playlist}"
+not_in = "{song} no está en {playlist}"
+several_songs = '"{words}" coincide con varias canciones de {playlist}:'
+nobody_here = "no hay nadie para confirmarlo. Añade --yes para continuar"
+seek_format = "usa segundos, m:ss, o +10 y -10 para saltar"
+volume_format = "usa un número de 0 a 100, o +5 y -5 para cambiarlo"
+not_signed_in = "no has iniciado sesión. La ventana se cerró demasiado pronto, o Google no lo aceptó"
+offline = "no se puede conectar con YouTube Music"
+neither = "eso no es ni 1 ni 2"
+choice_not_saved = "no se puede guardar tu elección"
+no_browser = "no se ha abierto ningún navegador. La dirección es {address}"
+nothing_pasted = "no se ha pegado nada"
+built_from_source = "esta copia se compiló desde su código. Actualízalo y compílalo de nuevo, o usa el instalador"
+# The engine is the program that plays in the background.
+odd_answer = "el motor ha dado una respuesta inesperada"
+unknown_message = "el motor ha enviado algo desconocido: {reason}"
+no_answer = "YouTube Music no ha respondido"
+no_answer_macos_asks = 'YouTube Music no ha respondido. Si macOS pide tu contraseña, elige "Permitir siempre"'
+lost = "se ha perdido la conexión con el motor"
+engine_stopped = "el motor del reproductor se ha parado ({status})"
+engine_chosen = "Era {program}, porque YTMCLI_ENGINE está definida"
+engine_late = "el motor del reproductor no arrancó a tiempo"
+engine_gone = "el motor se ha parado"
+engine_stays = "el motor en marcha no se cierra"
+engine_missing = "falta el motor del reproductor. `cargo build` lo crea"
+engine_start = "no se puede iniciar el motor del reproductor en {program}"
+no_folder = "no se puede crear la carpeta de ytmcli"
+no_log = "no se puede escribir el registro del motor"
+no_place = "no se puede preparar el lugar para tu inicio de sesión"
+old_browser = "no se puede eliminar el navegador de la versión anterior"
+keychain = "el llavero lo ha rechazado"
+# Updates.
+no_release = "no se ha encontrado ninguna versión publicada"
+file_missing = "falta {file}"
+releases_offline = "no se puede acceder a las versiones publicadas"
+odd_version = "la publicación tiene una versión desconocida"
+installing = "otro ytmcli ya la está instalando"
+not_installed = "no se puede instalar la versión {version}"
+no_signature = "no se puede comprobar su firma"
+not_signed = "el autor de ytmcli no la ha firmado, así que podría ser falsa"
+does_not_run = "no funciona en este equipo"
+not_for_computer = "no está disponible como {file}"
+broke_off = "la descarga se ha interrumpido"
+damaged = "la descarga está dañada"
+not_unpacked = "no se puede descomprimir la descarga"
+# Lyrics.
+lrclib_offline = "no se puede conectar con LRCLIB"
+lrclib_odd = "LRCLIB ha enviado algo desconocido"
+# Uninstalling and the shell.
+updating = "ytmcli se está actualizando ahora mismo. Inténtalo de nuevo cuando termine"
+stop_first = "primero tiene que pararse el reproductor"
+not_removed = "no se puede eliminar {name}"
+close_windows = "cierra primero todas las demás ventanas con ytm"
+run_yourself = "ejecuta esto por tu cuenta: {command}"
+no_shell = "tu shell no es zsh, bash ni fish, así que ytm no puede completar comandos en ella"
+not_read = "no se puede leer {file}"
+not_changed = "no se puede cambiar {file}"
+# Themes and languages.
+no_theme = 'no hay ningún tema llamado "{name}". Hay: {names}'
+no_theme_file = 'no hay ningún archivo de tema llamado "{name}"'
+no_language = 'no hay ningún idioma llamado "{name}". Hay: {names}'
+no_language_file = 'no hay ningún archivo de idioma llamado "{name}"'
+no_code = '"{name}" no es el código de un idioma, como de o pt-BR'
+no_letters = "el nombre necesita una letra o un número"
+exists = "{file} ya existe"
+not_ready = "{name} todavía no está listo"
+# Mistakes in a command.
+unknown_command = "no hay ningún comando llamado '{name}'"
+unknown_option = "'{name}' no se espera aquí"
+missing = "falta algo: {names}"
+wrong_value = "'{value}' no vale para {name}"
+wrong_value_because = "'{value}' no vale para {name}: {reason}"
+conflict = "{name} no se puede combinar con {others}"
+similar = "¿Querías decir '{name}'?"
+possible = "Posibles: {values}"
+more_help = "`{command}` explica más."
+
+# What `ytm themes check` finds.
+[theme]
+low_contrast = "{front} se ve mal sobre {back}: el contraste es {contrast} y hace falta {needed}"
+no_color = '"{text}" no es un color como "#ff5cab"'
+name_length = "el nombre necesita entre 1 y {longest} caracteres"
+line = "línea {line}: {problem}"
+file_name = "el archivo tiene que llamarse {file}, como el tema"
+no_author = "el autor aún no tiene nombre. Vale cualquier nombre que todos puedan ver"
+sky_top = "la parte alta del cielo"
+sky_horizon = "el horizonte del cielo"
+
+# What `ytm languages check` finds.
+[language]
+unknown = "{text}: ytmcli no tiene ese texto"
+no_text = "{text}: tiene que ser un texto entre comillas"
+lacks = "{text}: falta {placeholder}"
+invents = "{text}: {placeholder} no significa nada aquí"
+unprintable = "{text}: contiene un carácter que no se puede mostrar"
+one_line = "{text}: tiene que ser una sola línea"
+too_long = "{text}: ocupa {columns} columnas y caben {limit}"
+no_name = "el idioma necesita un nombre"
+file_name = "el archivo tiene que llamarse como el código del idioma, por ejemplo de.toml o pt-BR.toml"
+nobody = "aún no se nombra a nadie como traductor. Vale cualquier nombre que todos puedan ver"
+
+# What the engine and YouTube Music say. ytmcli finds these by their English text,
+# so what is in quotes here has to be the same as in crates/engine.
+[engine]
+offline = "No se puede conectar con YouTube Music. Revisa tu conexión."
+refused = "YouTube Music ha rechazado esto (error {code})"
+odd_answer = "YouTube Music ha dado una respuesta que ytmcli no entiende"
+not_let_in = "YouTube Music no ha dejado entrar a ytmcli"
+nothing_here = "YouTube Music no ha mostrado nada aquí"
+unknown_sign_in = "Google no conoce este inicio de sesión, o lo ha terminado. Inicia sesión de nuevo"
+no_sign_in_pasted = "esto no contiene ningún inicio de sesión de YouTube Music"
+no_songs = "no se han encontrado canciones"
+nothing_plays = "no suena nada"
+not_playable = "YouTube Music no reproduce esto aquí: {reason}"
+no_format = "YouTube Music no ofrece esta canción en ningún formato que ytmcli pueda reproducir"
+not_started = "YouTube Music no ha iniciado esto. Puede que haga falta Premium o iniciar sesión."
+last_song = "esta es la última canción de la cola"
+not_in_queue = "esa canción no está en la cola"
+playlist_empty = "esta playlist está vacía"
+playlists_guest = "inicia sesión para ver tus playlists"
+changes_guest = 'primero inicia sesión. Las playlists y los "me gusta" necesitan una cuenta'
+no_lyrics = "YouTube Music no tiene la letra de esta canción"
+already_in = "esta canción ya está ahí"
+not_done = "YouTube Music no ha hecho esto"
+not_done_because = "YouTube Music no ha hecho esto: {reason}"
+not_created = "YouTube Music no ha creado esta playlist"
+no_name = "una playlist necesita un nombre"
+bad_name = "YouTube Music no permite < ni > en un nombre"
+long_name = "este nombre es demasiado largo. YouTube Music permite {count} caracteres"
+no_sound = "este equipo no tiene salida de sonido"
+sound_fails = "la salida de sonido no funciona: {reason}"
+no_window = "aquí no hay ventana de inicio de sesión. Usa `ytm login --paste`"
+window_fails = "la ventana de inicio de sesión no se abre: {reason}"
+window_packages = "la ventana de inicio de sesión necesita WebKitGTK ({packages}). O usa `ytm login --paste`"
+window_sandbox = "la ventana de inicio de sesión necesita un sandbox, que este sistema bloquea. El instalador puede permitirlo. O usa `ytm login --paste`"
+window_closed = "la ventana de inicio de sesión no se abre aquí. O usa `ytm login --paste`"

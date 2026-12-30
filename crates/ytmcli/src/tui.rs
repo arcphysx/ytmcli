@@ -5,6 +5,7 @@ use crate::{
     browser, covers,
     engine::{self, Commands, Engine},
     images::{Images, Way},
+    language::{Languages, say},
     lyrics, paste,
     settings::Settings,
     theme::{self, Themes},
@@ -74,7 +75,9 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
     // The screen opens at once and shows something while the engine starts.
     workshop.start_engine(false);
     let mut screen = Screen::open()?;
-    let mut app = App::new(Instant::now(), Settings::load(), Themes::load(), workshop.installation.is_some());
+    let settings = Settings::load();
+    let languages = Languages::in_use(&settings.language);
+    let mut app = App::new(Instant::now(), settings, Themes::load(), languages, workshop.installation.is_some());
     app.had_browser = had_browser;
     app.images = Way::find();
     if !app.settings.skip_opening {
@@ -85,13 +88,13 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
     stdout().write_all(images.leave().as_bytes())?;
     drop(screen);
     if !is_connected? {
-        return Ok(Some("The player engine has stopped."));
+        return Ok(Some(say::commands::engine_stopped()));
     }
     // Whoever leaves at once must not leave a starting engine behind, or half of
     // what was to be forgotten.
     workshop.wait_for_engine(&events)?;
     match app.exit {
-        Some(Exit::Detach) => Ok(Some("The music keeps playing. `ytm` brings this screen back, `ytm quit` stops it.")),
+        Some(Exit::Detach) => Ok(Some(say::commands::keeps_playing())),
         Some(Exit::Restart) => match workshop.installation {
             Some(installation) => Err(continue_as(&installation.program()).into()),
             None => Ok(None),

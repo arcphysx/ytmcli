@@ -1,7 +1,7 @@
 //! The browser that versions before 0.3.0 had inside. It has left its profile
 //! behind, which may still be signed in to Google and which nobody needs any more.
 
-use crate::{engine::remove_folder, keychain};
+use crate::{engine::remove_folder, keychain, language::say};
 use anyhow::{Context, Result};
 use std::{fs, io, path::PathBuf};
 use ytmcli_protocol::paths;
@@ -28,5 +28,5 @@ pub fn remove() -> Result<()> {
         keychain::remove(KEYCHAIN_ENTRY)?;
     }
     // Comes last, because it tells that there is something left to do.
-    remove_folder(&profile()?).context("cannot remove the browser of the old version")
+    remove_folder(&profile()?).context(say::errors::old_browser())
 }

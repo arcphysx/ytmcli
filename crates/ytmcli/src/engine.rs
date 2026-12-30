@@ -1,6 +1,11 @@
 //! Finds, starts and talks to the engine, which plays the music in the background.
 
-use crate::{browser, keychain, settings::Settings, update::Installation};
+use crate::{
+    browser, keychain,
+    language::{from_engine, say},
+    settings::Settings,
+    update::Installation,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     collections::VecDeque,
@@ -22,7 +27,6 @@ use ytmcli_protocol::{
 
 /// The version of this program. The engine carries the same one.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
-const KEYCHAIN_HINT: &str = ". If macOS asks for your password, choose Always Allow";
 /// Lies next to the sign-in if the keychain protects it.
 const KEYCHAIN_MARK: &str = "in-keychain";
 const START_LIMIT: Duration = Duration::from_secs(20);
@@ -86,13 +90,13 @@ impl Messages {
         let mut line = String::new();
         match self.stream.read_line(&mut line) {
             Ok(0) => Ok(None),
-            Ok(_) => decode(&line).map(Some).map_err(|error| anyhow!("the engine sent something unknown: {error}")),
+            Ok(_) => decode(&line).map(Some).map_err(|error| anyhow!(say::errors::unknown_message(error))),
             Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                let hint = if keychain::EXISTS && Settings::load().keychain { KEYCHAIN_HINT } else { "" };
-                bail!("YouTube Music did not answer{hint}")
+                let may_ask = keychain::EXISTS && Settings::load().keychain;
+                bail!(if may_ask { say::errors::no_answer_macos_asks() } else { say::errors::no_answer() })
             }
             Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Ok(None),
-            Err(error) => Err(error).context("lost the connection to the engine"),
+            Err(error) => Err(error).context(say::errors::lost()),
         }
     }
 }
@@ -143,11 +147,11 @@ impl Engine {
                 if let Some(engine) = Self::connect(|_, _| true)? {
                     return Ok(engine);
                 }
-                bail!("the player engine stopped ({status}){}{}", last_log_line(), hint_at_override());
+                bail!("{}{}{}", say::errors::engine_stopped(status), last_log_line(), hint_at_override());
             }
             thread::sleep(Duration::from_millis(50));
         }
-        bail!("the player engine did not start in time{}", last_log_line());
+        bail!("{}{}", say::errors::engine_late(), last_log_line());
     }
 
     /// Sends a command and waits for its answer.
@@ -157,13 +161,13 @@ impl Engine {
             if let EngineMessage::Response(Response { id, result }) = self.next()?
                 && id == sent
             {
-                return result.map_err(|reason| anyhow!(clean_text(&reason)));
+                return result.map_err(|reason| anyhow!(from_engine(&reason)));
             }
         }
     }
 
     pub fn next(&mut self) -> Result<EngineMessage> {
-        self.messages.next()?.context("the engine has stopped")
+        self.messages.next()?.context(say::errors::engine_gone())
     }
 
     /// Waits until YouTube Music has loaded.
@@ -237,7 +241,7 @@ fn wait_until_gone() -> Result<()> {
     let path = paths::socket()?;
     let started = Instant::now();
     while UnixStream::connect(&path).is_ok() {
-        ensure!(started.elapsed() < QUIT_LIMIT, "the running engine does not quit");
+        ensure!(started.elapsed() < QUIT_LIMIT, say::errors::engine_stays());
         thread::sleep(Duration::from_millis(50));
     }
     Ok(())
@@ -245,21 +249,21 @@ fn wait_until_gone() -> Result<()> {
 
 fn launch() -> Result<Child> {
     let program = program()?;
-    paths::create_home().context("cannot create ytmcli's folder")?;
-    let log = File::create(paths::log()?).context("cannot write the engine's log")?;
+    paths::create_home().context(say::errors::no_folder())?;
+    let log = File::create(paths::log()?).context(say::errors::no_log())?;
     browser::remove()?;
     if let Some(installation) = Installation::find() {
         // No engine is running, so nobody needs them any more.
         installation.remove_older();
     }
     let in_keychain = keychain::EXISTS && Settings::load().keychain;
-    protect_account(in_keychain).context("cannot prepare the place for your sign-in")?;
+    protect_account(in_keychain).context(say::errors::no_place())?;
     let mut command = std::process::Command::new(&program);
     if !in_keychain {
         command.arg("--no-keychain");
     }
     command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
-    detach(&mut command).spawn().with_context(|| format!("cannot start the player engine at {}", program.display()))
+    detach(&mut command).spawn().with_context(|| say::errors::engine_start(program.display()))
 }
 
 fn chosen_program() -> Option<PathBuf> {
@@ -269,7 +273,7 @@ fn chosen_program() -> Option<PathBuf> {
 /// Whoever has forgotten that variable would look for the mistake elsewhere.
 fn hint_at_override() -> String {
     let program = chosen_program();
-    program.map(|program| format!(". It was {}, because YTMCLI_ENGINE is set", program.display())).unwrap_or_default()
+    program.map(|program| format!(". {}", say::errors::engine_chosen(program.display()))).unwrap_or_default()
 }
 
 /// The engine comes with this program. `YTMCLI_ENGINE` overrides it.
@@ -278,7 +282,7 @@ fn program() -> Result<PathBuf> {
         return Ok(program);
     }
     let own = env::current_exe()?.canonicalize()?;
-    let folder = own.parent().context("ytmcli is not in a folder")?;
+    let folder = own.parent().context(say::errors::engine_missing())?;
     let installed = if cfg!(target_os = "macos") {
         "ytmcli-engine.app/Contents/MacOS/ytmcli-engine"
     } else {
@@ -286,7 +290,7 @@ fn program() -> Result<PathBuf> {
     };
     // The second one is where Cargo puts it.
     let mut places = [installed, "ytmcli-engine"].into_iter().map(|place| folder.join(format!("{place}{EXE_SUFFIX}")));
-    places.find(|program| program.exists()).context("the player engine is missing. `cargo build` makes it")
+    places.find(|program| program.exists()).context(say::errors::engine_missing())
 }
 
 fn last_log_line() -> String {

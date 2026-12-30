@@ -28,8 +28,14 @@ impl Home {
     }
 
     fn run(&self, arguments: &[&str]) -> Output {
+        self.run_in("C", arguments)
+    }
+
+    /// Runs it on a computer that speaks this language.
+    fn run_in(&self, locale: &str, arguments: &[&str]) -> Output {
         let mut program = Process::new(env!("CARGO_BIN_EXE_ytm"));
-        program.args(arguments).env("YTMCLI_HOME", &self.0).env("YTMCLI_ENGINE", NO_ENGINE).output().unwrap()
+        program.env("YTMCLI_HOME", &self.0).env("YTMCLI_ENGINE", NO_ENGINE).env_remove("LANGUAGE");
+        program.args(arguments).env("LC_ALL", locale).output().unwrap()
     }
 
     /// Serves the socket and reports the commands that arrive.
@@ -331,6 +337,65 @@ fn people_make_and_choose_themes() {
 }
 
 #[test]
+fn people_make_and_choose_languages() {
+    let home = Home::new("languages");
+    let error = |arguments: &[&str]| String::from_utf8(home.run(arguments).stderr).unwrap();
+    let shown = |arguments: &[&str]| String::from_utf8(home.run(arguments).stdout).unwrap();
+    assert!(shown(&["languages"]).contains("English") && shown(&["languages"]).contains("ytm languages new"));
+    assert!(error(&["language", "nothing"]).contains("there is no language called \"nothing\". There are: English"));
+
+    let answer = shown(&["languages", "new", "xx"]);
+    assert!(answer.contains("xx.toml") && answer.contains("ytm language xx"), "{answer}");
+    assert!(error(&["languages", "new", "xx"]).contains("exists already"));
+    assert!(error(&["languages", "new", "../xx"]).contains("is not the code of a language"));
+    let file = home.0.join("languages/xx.toml");
+    let draft = fs::read_to_string(&file).unwrap();
+    // Nobody has translated anything yet.
+    assert!(!home.run(&["languages", "check", "xx"]).status.success());
+
+    let own = draft.replace("name = \"xx\"", "name = \"Mirror\"").replace("translators = []", "translators = [\"Me\"]");
+    let own = own.replace("\"nothing is playing. Try", "\"gniyalp si gnihton. Try");
+    fs::write(&file, own.replace("\"Print what is playing\"", "\"GNIYALP SI TAHW\"")).unwrap();
+    assert!(shown(&["languages", "check", "xx"]).contains("Mirror"), "{}", shown(&["languages", "check", "xx"]));
+    // Both the choice and the computer decide.
+    assert!(text(&home.run_in("xx_XX.UTF-8", &["pause"])).contains("gniyalp si gnihton"));
+    assert!(text(&home.run(&["pause"])).contains("nothing is playing"));
+    assert!(shown(&["language", "mirror"]).contains("Mirror"));
+    assert!(text(&home.run(&["pause"])).contains("gniyalp si gnihton"));
+    assert!(shown(&["--help"]).contains("GNIYALP SI TAHW") && shown(&["help", "status"]).contains("GNIYALP SI TAHW"));
+    // Scripts still find the same.
+    assert_eq!(shown(&["status", "--json"]), "{\"running\":false}\n");
+    assert!(shown(&["language", "auto"]).contains("English"));
+    assert!(text(&home.run(&["pause"])).contains("nothing is playing"));
+
+    fs::write(&file, "name = \"Mirror\"\n[tabs]\nserach = \"x\"\n").unwrap();
+    let checked = home.run(&["languages", "check", file.to_str().unwrap()]);
+    assert!(!checked.status.success());
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("tabs.serach: ytmcli has no such text"));
+    fs::write(&file, "name = ").unwrap();
+    assert!(error(&["languages"]).contains("xx.toml is no language. line 1: "));
+}
+
+/// A mistake in a command is explained in the same words as everything else.
+#[test]
+fn mistakes_in_commands_are_explained() {
+    let home = Home::new("mistakes");
+    let error = |arguments: &[&str]| {
+        let output = home.run(arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let unknown = error(&["statsu"]);
+    assert!(unknown.starts_with("ytm: there is no command called 'statsu'"), "{unknown}");
+    assert!(unknown.contains("Did you mean 'status'?"), "{unknown}");
+    assert!(error(&["pley"]).contains("Did you mean 'playlist', 'play'?"));
+    assert!(error(&["pause", "--now"]).contains("'--now' is not expected here"));
+    assert!(error(&["seek"]).contains("something is missing: <"));
+    assert!(error(&["seek", "x"]).contains("use seconds, m:ss"));
+    assert!(error(&["playlists", "share", "a", "b"]).contains("Possible: "));
+}
+
+#[test]
 fn versions_can_be_asked_for() {
     let home = Home::new("version");
     // The installer and the updater compare this.
@@ -367,7 +432,7 @@ fn uninstalling_removes_what_belongs_to_ytmcli() {
     fs::write(user.join(".zshrc"), "alias a=b\n").unwrap();
     let run = |arguments: &[&str]| {
         let mut program = Process::new(env!("CARGO_BIN_EXE_ytm"));
-        program.args(arguments).env_clear().env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/zsh");
+        program.args(arguments).env_clear().env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/zsh").env("LC_ALL", "C");
         program.env("HOME", &user).env("YTMCLI_HOME", &data).output().unwrap()
     };
     assert!(run(&["completions"]).status.success());
@@ -395,7 +460,7 @@ fn uninstalling_removes_what_belongs_to_ytmcli() {
     assert!(run(&["themes", "new", "My Theme"]).status.success());
     fs::write(data.join("settings.json"), "{}").unwrap();
     let done = run(&["uninstall", "--yes"]);
-    assert!(done.status.success() && text(&done).contains("own themes stay in"), "{}", text(&done));
+    assert!(done.status.success() && text(&done).contains("have made yourself stays in"), "{}", text(&done));
     assert_eq!((left(&data), left(&data.join("themes")).len()), (vec!["themes".into()], 1));
     assert!(text(&run(&["uninstall"])).contains("nothing to remove"));
     fs::remove_dir_all(data.join("themes")).unwrap();

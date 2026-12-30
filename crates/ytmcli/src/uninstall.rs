@@ -1,15 +1,23 @@
 //! Removes everything that ytmcli has ever put on this computer.
 
-use crate::{browser, engine, keychain, path, shell, update::Installation, update::Version};
+use crate::{
+    browser,
+    commands::confirm,
+    engine, keychain,
+    language::say,
+    path, shell,
+    ui::pad,
+    update::{Installation, Version},
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{IsTerminal, Write, stdin, stdout},
     path::{Path, PathBuf},
     process::Command,
 };
+use unicode_width::UnicodeWidthStr;
 use ytmcli_protocol::paths;
 
 /// Lets the sign-in window use its sandbox on some Linux systems. `install.sh` offers it.
@@ -50,52 +58,43 @@ pub fn uninstall(is_sure: bool) -> Result<()> {
     let versions = Installation::find().map_or_else(paths::versions, |found| Ok(found.folder))?;
     let traces = find(&user, &own, &versions)?;
     let is_installed = own.starts_with(&versions);
-    let themes = paths::themes()?;
+    let own_files = [paths::themes()?, paths::languages()?];
     if traces.is_empty() {
-        println!("There is nothing to remove.");
+        println!("{}", say::uninstall::nothing());
     } else {
-        println!("This removes ytmcli from this computer:\n");
+        println!("{}\n", say::uninstall::intro());
         let names: Vec<_> = traces.iter().map(|trace| trace.place.name(&user)).collect();
-        let width = names.iter().map(|name| name.chars().count()).max().unwrap_or_default();
+        let width = names.iter().map(|name| name.width()).max().unwrap_or_default();
         for (name, trace) in names.iter().zip(&traces) {
-            println!("  {name:width$}  {}", trace.about);
+            println!("  {}  {}", pad(name, width), trace.about);
         }
-        println!("\nYour Google account, your playlists and your music stay as they are.");
-        if !contents(&themes).is_empty() {
-            println!("Your own themes stay in {}.", shell::shorten(&themes, &user));
+        println!("\n{}", say::uninstall::stays());
+        for folder in own_files.iter().filter(|folder| !contents(folder).is_empty()) {
+            println!("{}", say::uninstall::own_files(shell::shorten(folder, &user)));
         }
-        if !is_sure && !confirm()? {
-            println!("Nothing was removed.");
+        if !is_sure && !confirm(&format!("\n{}", say::uninstall::question()))? {
+            println!("{}", say::uninstall::nothing_removed());
             return Ok(());
         }
         // Holds off an update that would put things back.
         let mut lock = if is_managed(&versions) { Some(File::create(versions.join(".lock"))?) } else { None };
         let is_quiet = lock.as_ref().is_none_or(|lock| lock.try_lock().is_ok());
-        ensure!(is_quiet, "ytmcli is being updated right now. Try again when that is done");
-        engine::stop().context("the player has to stop first")?;
+        ensure!(is_quiet, say::errors::updating());
+        engine::stop().context(say::errors::stop_first())?;
         for trace in &traces {
             if matches!(trace.place, Place::Versions(_)) {
                 // Windows keeps a folder as long as a file in it is open.
                 drop(lock.take());
             }
-            trace.place.remove().with_context(|| format!("cannot remove {}", trace.place.name(&user)))?;
+            trace.place.remove().with_context(|| say::errors::not_removed(trace.place.name(&user)))?;
         }
-        println!("\nThe tape is out. ytmcli is gone, and thank you for listening!");
+        println!("\n{}", say::uninstall::done());
     }
     if !is_installed {
         let folder = own.parent().unwrap_or(&own);
-        println!("\nThis copy was built from its source. It stays in {}.", shell::shorten(folder, &user));
+        println!("\n{}", say::uninstall::from_source(shell::shorten(folder, &user)));
     }
     Ok(())
-}
-
-fn confirm() -> Result<bool> {
-    ensure!(stdin().is_terminal(), "nobody is here to confirm this. Add --yes to go ahead");
-    print!("\nRemove all of this? [y/N] ");
-    stdout().flush()?;
-    let mut answer = String::new();
-    stdin().read_line(&mut answer)?;
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// The program itself comes last, so that this can be repeated if it fails halfway.
@@ -104,37 +103,38 @@ fn find(user: &Path, own: &Path, versions: &Path) -> Result<Vec<Trace>> {
     let mut add = |place, about| traces.push(Trace { place, about });
     for entry in [paths::KEYCHAIN_ENTRY, browser::KEYCHAIN_ENTRY] {
         if keychain::has(entry) {
-            add(Place::Keychain(entry), "protects your Google sign-in");
+            add(Place::Keychain(entry), say::uninstall::keychain());
         }
     }
     let home = paths::home()?;
-    // Nothing but own themes is what an earlier `ytm uninstall` has left.
-    let is_done = contents(&home) == ["themes"] && !contents(&home.join("themes")).is_empty();
+    // Nothing but what people have made is what an earlier `ytm uninstall` has left.
+    let is_own = |name: &OsString| (name == "themes" || name == "languages") && !contents(&home.join(name)).is_empty();
+    let is_done = !contents(&home).is_empty() && contents(&home).iter().all(is_own);
     if home.exists() && !is_done {
-        add(Place::Home(home), "your settings and your Google sign-in");
+        add(Place::Home(home), say::uninstall::home());
     }
     let cache = paths::cache()?;
     if cache.exists() && !cache.starts_with(paths::home()?) {
-        add(Place::Folder(cache), "things that can be downloaded again");
+        add(Place::Folder(cache), say::uninstall::cache());
     }
     let leftovers = leftovers(user);
     if !leftovers.is_empty() {
-        add(Place::Leftovers(leftovers), "left behind by the sign-in window");
+        add(Place::Leftovers(leftovers), say::uninstall::leftovers());
     }
     for file in shell::changed_files(user) {
-        add(Place::Lines(file), "the lines for the tab key");
+        add(Place::Lines(file), say::uninstall::tab_key());
     }
     if cfg!(target_os = "linux") && Path::new(SANDBOX_RULE).exists() {
-        add(Place::SandboxRule, "for the sandbox of the sign-in window (asks for your password)");
+        add(Place::SandboxRule, say::uninstall::sandbox());
     }
     if path::has(versions) {
-        add(Place::SearchPath(versions.into()), "the entry that finds ytm");
+        add(Place::SearchPath(versions.into()), say::uninstall::search_path());
     }
     for link in links(user, own, versions) {
-        add(Place::Link(link), "the command");
+        add(Place::Link(link), say::uninstall::command());
     }
     if is_managed(versions) {
-        add(Place::Versions(versions.into()), "the app");
+        add(Place::Versions(versions.into()), say::uninstall::app());
     }
     Ok(traces)
 }
@@ -188,8 +188,8 @@ impl Place {
                 shell::shorten(path, user)
             }
             Self::SearchPath(_) => "PATH".into(),
-            Self::Leftovers(_) => "temporary files".into(),
-            Self::Keychain([name, _]) => format!("\"{name}\" in the macOS keychain"),
+            Self::Leftovers(_) => say::uninstall::temporary_files().into(),
+            Self::Keychain([name, _]) => say::uninstall::in_keychain(name),
             Self::SandboxRule => SANDBOX_RULE.into(),
         }
     }
@@ -203,8 +203,10 @@ impl Place {
                 }
             }
             Self::Home(path) => {
-                // Goes only if it is empty: themes are the work of whoever made them.
-                let _ = fs::remove_dir(path.join("themes"));
+                // These only go if they are empty. Otherwise they are somebody's work.
+                for folder in ["themes", "languages"] {
+                    let _ = fs::remove_dir(path.join(folder));
+                }
                 remove_known(path, |name| {
                     let folders = ["account", "cache", "browser"];
                     let files = ["browser.log", "engine.log", "engine.sock", "volume"];
@@ -226,7 +228,7 @@ impl Place {
                 // Takes effect at once, and stays away after a restart.
                 let script = format!("apparmor_parser -R {SANDBOX_RULE}; rm -f {SANDBOX_RULE}");
                 let is_done = Command::new("sudo").args(["sh", "-c", &script]).status()?.success();
-                ensure!(is_done, "run this yourself: sudo sh -c '{script}'");
+                ensure!(is_done, say::errors::run_yourself(format_args!("sudo sh -c '{script}'")));
             }
         }
         Ok(())
@@ -250,7 +252,7 @@ fn leave(versions: &Path) -> Result<()> {
     // One of these may still be open somewhere. Then this can be repeated.
     let installation = Installation { folder: versions.into() };
     for (_, folder) in installation.versions().filter(|(_, folder)| !own.starts_with(folder)) {
-        engine::remove_folder(&folder).context("close all other windows with ytm first")?;
+        engine::remove_folder(&folder).context(say::errors::close_windows())?;
     }
     Ok(self_replace::self_delete_outside_path(versions)?)
 }
@@ -273,7 +275,7 @@ fn remove_known(folder: &Path, is_known: impl Fn(&str) -> bool) -> Result<()> {
     match others.is_empty() {
         true => Ok(fs::remove_dir(folder)?),
         false => {
-            println!("{} stays, because it also holds: {}", folder.display(), others.join(", "));
+            println!("{}", say::uninstall::also_holds(folder.display(), others.join(", ")));
             Ok(())
         }
     }

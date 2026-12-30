@@ -9,7 +9,7 @@ use super::{
     pixels::{Light, between, color, light},
     scroll,
 };
-use crate::theme::mix;
+use crate::{language::say, theme::mix};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -236,7 +236,7 @@ impl Canvas<'_> {
 
     /// An empty place that waits for a cassette.
     fn empty_bay(&self, drawing: &mut Buffer, plan: &Plan, away: f64) {
-        const HINT: &str = "INSERT MUSIC";
+        let hint_text = say::deck::insert();
         let Rect { width, height, .. } = drawing.area;
         let ground = self.theme.panel;
         let [edge, hint] =
@@ -248,7 +248,7 @@ impl Canvas<'_> {
             drawing.set_string(left, row, format!("╎{}╎", " ".repeat(wall)), edge);
         }
         drawing.set_string(left, height - 1, format!("╰{}╯", "╌".repeat(wall)), edge);
-        drawing.set_string((width - HINT.len() as u16) / 2, height / 2, HINT, hint);
+        drawing.set_string(width.saturating_sub(hint_text.width() as u16) / 2, height / 2, hint_text, hint);
     }
 }
 

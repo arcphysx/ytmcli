@@ -6,6 +6,7 @@ mod deck;
 mod dialogs;
 mod dots;
 mod karaoke;
+mod languages;
 mod machines;
 mod mosaic;
 mod opening;
@@ -15,6 +16,7 @@ mod themes;
 
 use crate::{
     app::{Action, App, List, Overlay, Tab, Target, TargetKind, Update},
+    language::say,
     theme::{Theme, mix},
     web,
 };
@@ -54,7 +56,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let mut canvas = Canvas { buffer: frame.buffer_mut(), theme, app, landing: None };
     canvas.fill(area, theme.background);
     if area.width < 40 || area.height < 12 {
-        canvas.text(area.x, area.y, area.width, "Please make this window a little bigger.", canvas.style(theme.text));
+        canvas.text(area.x, area.y, area.width, say::lists::too_small(), canvas.style(theme.text));
         return;
     }
     let opening = canvas.app.opening_progress();
@@ -66,14 +68,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let list_top = area.y + 1 + deck_height;
     let list = Rect { y: list_top, height: area.bottom() - list_top - 1, ..area };
     // The deck stays in sight, because it shows most of a theme.
-    let has_themes = canvas.app.overlay == Some(Overlay::Themes);
-    if has_themes {
-        canvas.theme_list(list);
-    } else {
-        canvas.list_panel(list);
+    let is_choosing = canvas.app.is_choosing();
+    match canvas.app.overlay {
+        Some(Overlay::Themes) => canvas.theme_list(list),
+        Some(Overlay::Languages) => canvas.language_list(list),
+        _ => canvas.list_panel(list),
     }
     canvas.footer(Rect { y: area.bottom() - 1, height: 1, ..area });
-    if let Some(overlay) = canvas.app.overlay.filter(|_| !has_themes) {
+    if let Some(overlay) = canvas.app.overlay.filter(|_| !is_choosing) {
         canvas.overlay(area, overlay);
     }
     if let Some((time, gone)) = opening {
@@ -221,7 +223,12 @@ impl Canvas<'_> {
     }
 
     fn tabs(&self, dropped: usize) -> Vec<Item> {
-        let tabs = [("1", "SEARCH"), ("2", "QUEUE"), ("3", "PLAYLISTS"), ("4", "LYRICS")];
+        let tabs = [
+            ("1", say::tabs::search()),
+            ("2", say::tabs::queue()),
+            ("3", say::tabs::playlists()),
+            ("4", say::tabs::lyrics()),
+        ];
         let item = |((key, label), tab)| {
             let is_active = tab == self.app.tab;
             let is_named = dropped < 5 || (is_active && dropped < 6);
@@ -244,31 +251,34 @@ impl Canvas<'_> {
         let mut items = Vec::new();
         match &self.app.update {
             Update::None => {}
-            Update::Available(_) => items.push(button("u", "UPDATE", Action::Update)),
+            Update::Available(_) => items.push(button("u", say::header::update(), Action::Update)),
             Update::Installing { percent, .. } => {
                 items.push(item("↓", &format!("{percent}%"), Look::Tab, Some(Action::Update)));
             }
-            Update::Installed(_) => items.push(button("u", "RESTART", Action::Update)),
+            Update::Installed(_) => items.push(button("u", say::header::restart(), Action::Update)),
         }
         if dropped < 2 {
             let word = |word| if dropped < 1 { word } else { "" };
-            items.push(item(",", word("SETTINGS"), Look::Tab, Some(Action::Settings)));
-            items.push(item("?", word("HELP"), Look::Tab, Some(Action::Help)));
+            items.push(item(",", word(say::header::settings()), Look::Tab, Some(Action::Settings)));
+            items.push(item("?", word(say::header::help()), Look::Tab, Some(Action::Help)));
         }
         let (state, control) = match self.app.session {
-            Session::Loading => (lamp(if blink { theme.display } else { theme.line }, "TUNING IN"), None),
-            Session::SignedOut => (lamp(theme.display, "GUEST"), Some(button("i", "SIGN IN", Action::SignIn))),
+            Session::Loading => (lamp(if blink { theme.display } else { theme.line }, say::header::loading()), None),
+            Session::SignedOut => {
+                (lamp(theme.display, say::header::guest()), Some(button("i", say::header::sign_in(), Action::SignIn)))
+            }
             Session::SignedIn { premium } => {
                 let state = match premium {
-                    true => item("★", if dropped < 4 { "PREMIUM" } else { "" }, Look::Gold, None),
-                    false => lamp(theme.good, "SIGNED IN"),
+                    true => item("★", if dropped < 4 { say::header::premium() } else { "" }, Look::Gold, None),
+                    false => lamp(theme.good, say::header::signed_in()),
                 };
-                (state, Some(button("o", "SIGN OUT", Action::AskSignOut)))
+                (state, Some(button("o", say::header::sign_out(), Action::AskSignOut)))
             }
             Session::WindowOpen => {
-                (lamp(theme.detail, "SEE SIGN-IN WINDOW"), Some(button("i", "SHOW", Action::SignIn)))
+                let show = button("i", say::header::show_window(), Action::SignIn);
+                (lamp(theme.detail, say::header::window_open()), Some(show))
             }
-            Session::Offline => (lamp(theme.warning, "OFFLINE"), None),
+            Session::Offline => (lamp(theme.warning, say::header::offline()), None),
         };
         // The button says enough when there is no room for both.
         let is_needed = control.is_none() || (state.look == Look::Gold && dropped < 5);
@@ -332,13 +342,12 @@ impl Canvas<'_> {
     fn list_panel(&mut self, area: Rect) {
         let theme = self.theme;
         let heading = self.style(theme.accent).bold();
+        let titled = |title: &str| Line::styled(format!(" {title} "), heading);
         let title = match (self.app.tab, &self.app.open) {
-            (Tab::Search, _) => Line::styled(" SEARCH ", heading),
-            (Tab::Queue, _) => Line::styled(" UP NEXT ", heading),
-            (Tab::Playlists, Some(open)) => {
-                Line::styled(format!(" {} ", cut_start(&open.title, area.width - 6)), heading)
-            }
-            (Tab::Playlists, None) => Line::styled(" YOUR PLAYLISTS ", heading),
+            (Tab::Search, _) => titled(say::tabs::search()),
+            (Tab::Queue, _) => titled(say::lists::up_next()),
+            (Tab::Playlists, Some(open)) => titled(&cut_start(&open.title, area.width - 6)),
+            (Tab::Playlists, None) => titled(say::lists::your_playlists()),
             (Tab::Lyrics, _) => {
                 let title = karaoke::heading(self.app.player.track.as_ref());
                 Line::styled(cut_end(&title, area.width - 4), heading)
@@ -356,7 +365,7 @@ impl Canvas<'_> {
                 }
             }
             Tab::Queue if self.app.queue.items.is_empty() => {
-                self.message(inner, "The queue is empty. Songs show up here once something plays.", None);
+                self.message(inner, say::lists::queue_empty(), None);
             }
             Tab::Queue => self.tracks(inner, |app| &mut app.queue),
             Tab::Playlists => self.playlists(inner),
@@ -376,7 +385,7 @@ impl Canvas<'_> {
         let width = area.right() - x;
         let (before, after) = self.app.input.parts();
         if before.is_empty() && after.is_empty() && !editing {
-            self.text(x, area.y, width, "Press / to search", style);
+            self.text(x, area.y, width, say::lists::search_empty(), style);
             return;
         }
         // Keep the cursor in view when the text is longer than the field.
@@ -391,9 +400,9 @@ impl Canvas<'_> {
 
     /// What the search shows before the first one.
     fn welcome(&mut self, area: Rect) {
-        const HINT: &str = "Search YouTube Music for a song or an artist.";
+        let hint = say::lists::welcome();
         if area.height < 8 {
-            return self.message(area, HINT, None);
+            return self.message(area, hint, None);
         }
         self.app.list_height = area.height.into();
         let top = area.y + (area.height - 7) / 2;
@@ -403,11 +412,11 @@ impl Canvas<'_> {
         } else {
             self.small_logo(left, top);
         }
-        self.centered(area, top + 4, HINT, self.style(self.theme.muted));
-        let (words, version) = ("made by ", concat!("  ·  v", env!("CARGO_PKG_VERSION")));
+        self.centered(area, top + 4, hint, self.style(self.theme.muted));
+        let (words, version) = (format!("{} ", say::lists::made_by()), concat!("  ·  v", env!("CARGO_PKG_VERSION")));
         let style = self.style(self.theme.detail).add_modifier(Modifier::DIM);
         let width = (words.width() + AUTHOR.width() + version.width()) as u16;
-        let x = self.credit(area.x + area.width.saturating_sub(width) / 2, top + 6, words, style);
+        let x = self.credit(area.x + area.width.saturating_sub(width) / 2, top + 6, &words, style);
         self.text(x, top + 6, area.right() - x, version, style);
     }
 
@@ -453,18 +462,18 @@ impl Canvas<'_> {
         }
         let Some(playlists) = &self.app.playlists else {
             return match self.app.session {
-                Session::SignedIn { .. } => self.message(area, "Loading your playlists…", None),
-                Session::WindowOpen => self.message(area, "Sign in inside the other window to continue.", None),
+                Session::SignedIn { .. } => self.message(area, say::lists::playlists_loading(), None),
+                Session::WindowOpen => self.message(area, say::lists::playlists_window(), None),
                 Session::SignedOut => {
-                    let button = Some(("i", "SIGN IN", Action::SignIn));
-                    self.message(area, "Sign in with Google to see your playlists.", button);
+                    let button = Some(("i", say::header::sign_in(), Action::SignIn));
+                    self.message(area, say::lists::playlists_guest(), button);
                 }
-                _ => self.message(area, "Waiting for YouTube Music.", None),
+                _ => self.message(area, say::lists::playlists_offline(), None),
             };
         };
         if playlists.items.is_empty() {
-            let button = Some(("c", "NEW PLAYLIST", Action::NewPlaylist));
-            return self.message(area, "You have no playlists yet.", button);
+            let button = Some(("c", say::lists::new_playlist(), Action::NewPlaylist));
+            return self.message(area, say::lists::no_playlists(), button);
         }
         let columns = [(area.width.saturating_sub(4) * 6 / 10).max(10), 0];
         let rows: Vec<_> = playlists.items.iter().map(|item| (item.title.clone(), item.detail.clone())).collect();
@@ -493,8 +502,8 @@ impl Canvas<'_> {
         if tracks.is_empty() {
             let is_own = self.app.open.as_ref().is_some_and(|open| open.visibility.is_some());
             let hint = match self.app.tab == Tab::Playlists && is_own {
-                true => "No songs yet. Choose one somewhere else and press a to add it.",
-                false => "Nothing here.",
+                true => say::lists::playlist_empty(),
+                false => say::lists::nothing(),
             };
             return self.message(area, hint, None);
         }
@@ -598,59 +607,71 @@ impl Canvas<'_> {
         let theme = self.theme;
         let area = Rect { x: area.x + 1, width: area.width - 2, ..area };
         if let Some(task) = self.app.busy() {
-            let text = format!("{} {task}…", self.spinner());
+            let text = format!("{} {task}", self.spinner());
             self.text(area.x, area.y, area.width, text, self.style(theme.display));
             return;
         }
         if let Some(notice) = self.app.notice() {
-            let (text, color) =
-                (cut_end(&notice.text, area.width), if notice.is_good { theme.good } else { theme.warning });
+            // One that is too long moves on while it is there.
+            let text = scroll(&notice.text, area.width, self.app.notice_time());
+            let color = if notice.is_good { theme.good } else { theme.warning };
             self.text(area.x, area.y, area.width, text, self.style(color));
             return;
         }
-        let play = ("space", if self.app.player.playing { "pause" } else { "play" }, Action::Toggle);
-        let add = ("a", "add to playlist", Action::AddToPlaylist { playing: false });
+        use say::{footer, keys};
+        let (space, enter, esc) = (keys::space(), keys::enter(), keys::esc());
+        let play = (space, if self.app.player.playing { footer::pause() } else { footer::play() }, Action::Toggle);
+        let add = ("a", footer::add(), Action::AddToPlaylist { playing: false });
         let is_own = self.app.open.as_ref().is_some_and(|open| open.visibility.is_some());
-        let is_choosing = self.app.overlay == Some(Overlay::Themes);
+        let is_choosing = self.app.is_choosing();
         let hints: &[(&str, &str, Action)] = match self.app.tab {
-            _ if is_choosing => &[("enter", "keep this theme", Action::KeepTheme), ("esc", "cancel", Action::Close)],
-            _ if self.app.editing => &[("enter", "search", Action::Activate), ("esc", "done", Action::Back)],
+            _ if self.app.overlay == Some(Overlay::Languages) => {
+                &[(enter, footer::keep_language(), Action::KeepLanguage), (esc, footer::cancel(), Action::Close)]
+            }
+            _ if is_choosing => {
+                &[(enter, footer::keep_theme(), Action::KeepTheme), (esc, footer::cancel(), Action::Close)]
+            }
+            _ if self.app.editing => {
+                &[(enter, footer::search(), Action::Activate), (esc, footer::done(), Action::Back)]
+            }
             Tab::Playlists if self.app.open.is_none() => &[
-                ("enter", "open", Action::Activate),
-                ("p", "play all", Action::PlayAll),
-                ("c", "new", Action::NewPlaylist),
-                ("e", "change", Action::EditPlaylist),
-                ("x", "delete", Action::TakeOut),
+                (enter, footer::open(), Action::Activate),
+                ("p", footer::play_all(), Action::PlayAll),
+                ("c", footer::new(), Action::NewPlaylist),
+                ("e", footer::change(), Action::EditPlaylist),
+                ("x", footer::delete(), Action::TakeOut),
             ],
             Tab::Playlists if is_own => &[
-                ("enter", "play", Action::Activate),
-                ("p", "play all", Action::PlayAll),
-                ("x", "take out", Action::TakeOut),
+                (enter, footer::play(), Action::Activate),
+                ("p", footer::play_all(), Action::PlayAll),
+                ("x", footer::take_out(), Action::TakeOut),
                 ("J", "", Action::MoveSong(1)),
-                ("K", "move", Action::MoveSong(-1)),
-                ("esc", "back", Action::Back),
+                ("K", footer::move_song(), Action::MoveSong(-1)),
+                (esc, footer::back(), Action::Back),
             ],
             Tab::Playlists => &[
-                ("enter", "play", Action::Activate),
-                ("p", "play all", Action::PlayAll),
+                (enter, footer::play(), Action::Activate),
+                ("p", footer::play_all(), Action::PlayAll),
                 add,
-                ("esc", "back", Action::Back),
+                (esc, footer::back(), Action::Back),
             ],
             Tab::Lyrics if !self.app.songbook.is_reading_ahead() => &[],
-            Tab::Lyrics => &[("enter", "sing from here", Action::Activate), ("f", "follow", Action::Back)],
+            Tab::Lyrics => &[(enter, footer::sing(), Action::Activate), ("f", footer::follow(), Action::Back)],
             Tab::Search | Tab::Queue if self.app.is_signed_in() => {
-                &[("enter", "play", Action::Activate), ("/", "search", Action::EditSearch), add]
+                &[(enter, footer::play(), Action::Activate), ("/", footer::search(), Action::EditSearch), add]
             }
-            Tab::Search | Tab::Queue => &[("enter", "play", Action::Activate), ("/", "search", Action::EditSearch)],
+            Tab::Search | Tab::Queue => {
+                &[(enter, footer::play(), Action::Activate), ("/", footer::search(), Action::EditSearch)]
+            }
         };
         let always: &[(&str, &str, Action)] = match self.app.editing || is_choosing {
             true => &[],
             false => &[
                 play,
-                ("n", "next", Action::Next),
-                ("?", "help", Action::Help),
-                ("d", "leave playing", Action::Detach),
-                ("q", "stop & quit", Action::Quit),
+                ("n", footer::next(), Action::Next),
+                ("?", footer::help(), Action::Help),
+                ("d", footer::leave(), Action::Detach),
+                ("q", footer::quit(), Action::Quit),
             ],
         };
         let mut x = area.x;
@@ -694,11 +715,14 @@ pub fn clock(seconds: f64) -> String {
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
 
-/// Cuts or pads the text to exactly this many columns.
+/// Fills the text up to this many columns.
+pub fn pad(text: &str, width: usize) -> String {
+    format!("{text}{}", " ".repeat(width.saturating_sub(text.width())))
+}
+
+/// Cuts or fills the text to exactly this many columns.
 fn fit(text: &str, width: u16) -> String {
-    let text = cut_end(text, width);
-    let padding = usize::from(width).saturating_sub(text.width());
-    text + &" ".repeat(padding)
+    pad(&cut_end(text, width), width.into())
 }
 
 /// A list cell: fitted, with a gap before the next one.
@@ -734,6 +758,44 @@ fn take_columns(characters: impl Iterator<Item = char>, width: usize) -> String 
         .collect()
 }
 
+/// Splits a text into parts that fit, at spaces where possible. Chinese and Japanese
+/// have none, so there it can be anywhere but before a comma.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut before = ' ';
+    for character in text.chars() {
+        let is_wide = |character: char| character.width() == Some(2);
+        let is_end =
+            matches!(character, '，' | '。' | '、' | '；' | '：' | '？' | '！' | '）' | '」' | '』' | '”' | '》');
+        let can_break = before == ' ' || is_wide(before) || is_wide(character);
+        if can_break && character != ' ' && !is_end && !matches!(before, '（' | '「' | '『' | '“' | '《') {
+            words.push(String::new());
+        }
+        words.last_mut().expect("there is always one").push(character);
+        before = character;
+    }
+    let mut rows = Vec::new();
+    let (mut row, mut used) = (String::new(), 0);
+    for word in words {
+        if used + word.trim_end().width() > width && !row.is_empty() {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+        for character in word.chars() {
+            let size = character.width().unwrap_or_default();
+            // The space after a word may stick out, because nobody sees it.
+            if used + size > width && character != ' ' {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            row.push(character);
+            used += size;
+        }
+    }
+    rows.push(row);
+    rows
+}
+
 /// Moves a text that is too long through its place, with a rest at its start.
 fn scroll(text: &str, width: u16, time: f64) -> String {
     const SPEED: f64 = 5.0;
@@ -750,6 +812,17 @@ fn scroll(text: &str, width: u16, time: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_break_between_words() {
+        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
+        assert_eq!(wrap("short", 8), ["short"]);
+        assert_eq!(wrap("", 8), [""]);
+        assert_eq!(wrap("a abcdefghijk b", 5), ["a ", "abcde", "fghij", "k b"]);
+        assert_eq!(wrap("歌詞が長い", 4), ["歌詞", "が長", "い"]);
+        assert_eq!(wrap("用 ytm 播放音乐。好", 10), ["用 ytm 播", "放音乐。好"]);
+        assert_eq!(wrap("一二三四，五", 8), ["一二三", "四，五"]);
+    }
 
     #[test]
     fn long_titles_scroll_after_a_rest() {

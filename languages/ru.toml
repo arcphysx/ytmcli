@@ -1,0 +1,670 @@
+# Everything that ytmcli says, in Russian. en.toml has the same in English.
+# README.md in this folder says how to make one.
+#
+# - Translate what is between the quotes. What is before the "=" stays as it is.
+# - Words in braces, such as {song}, are filled in later. Keep them, in any order.
+# - Commands (`ytm login`), single keys (press i) and names (YouTube Music) stay as they are.
+
+# How the people who speak the language call it, and how it is called in English.
+name = "Русский"
+english = "Russian"
+# Who has translated or checked it, under names that everyone may see.
+translators = []
+
+# Keys on the keyboard, as they are written there.
+[keys]
+space = "пробел"
+enter = "enter"
+esc = "esc"
+
+# ---- The full-screen player ----
+
+# The line at the top. Short words show more of it in a small window.
+[tabs]
+search = "ПОИСК"
+queue = "ОЧЕРЕДЬ"
+playlists = "ПЛЕЙЛИСТЫ"
+lyrics = "ТЕКСТ"
+
+[header]
+settings = "НАСТРОЙКИ"
+help = "СПРАВКА"
+# Buttons for a new version of ytmcli.
+update = "ОБНОВИТЬ"
+restart = "ПЕРЕЗАПУСК"
+# A lamp for the account. The first one is for the start, like a radio that looks for a station.
+loading = "ПОИСК ВОЛНЫ"
+guest = "ГОСТЬ"
+signed_in = "ВХОД ВЫПОЛНЕН"
+premium = "PREMIUM"
+offline = "НЕТ СЕТИ"
+window_open = "СМОТРИТЕ ОКНО ВХОДА"
+# Buttons beside it.
+sign_in = "ВОЙТИ"
+sign_out = "ВЫЙТИ"
+show_window = "ПОКАЗАТЬ"
+
+# The animation at the start, which looks like an old video tape.
+[opening]
+play = "ПУСК"
+tagline = "YOUTUBE MUSIC В ВАШЕМ ТЕРМИНАЛЕ"
+ready = "ГОТОВО"
+skip = "любая клавиша — пропустить"
+
+# The deck with the cassette, which looks like a stereo from the eighties.
+[deck]
+name = "СТЕРЕО {player}"
+# The four players.
+cassette = "КАССЕТНАЯ ДЕКА"
+record = "ПРОИГРЫВАТЕЛЬ ПЛАСТИНОК"
+disc = "CD-ПЛЕЕР"
+decks = "DJ-ПУЛЬТ"
+# Stands before the name of ytmcli's author.
+by = "от"
+# A button that shows the cover of the album.
+cover = "ОБЛОЖКА"
+# Lamps.
+stopped = "СТОП"
+playing = "ИГРАЕТ"
+paused = "ПАУЗА"
+shuffle = "ВПЕРЕМЕШКУ"
+repeat = "ПОВТОР"
+repeat_all = "ПОВТОР ВСЕХ"
+repeat_one = "ПОВТОР ОДНОЙ"
+# Keys.
+back = "НАЗАД"
+play = "ПУСК"
+pause = "ПАУЗА"
+next = "ДАЛЕЕ"
+# The same as shuffle and repeat, for small windows.
+shuffle_short = "МИКС"
+repeat_short = "ПОВТ"
+volume = "ГРОМК"
+loading = "Загрузка…"
+# While there is no song.
+empty = "Ничего не вставлено"
+empty_hint = "Нажмите / и найдите песню"
+# Inside of the empty cassette deck.
+insert = "ВСТАВЬТЕ МУЗЫКУ"
+# Below the two records of the DJ board: what the record there is doing.
+on_air = "В ЭФИР"
+on_pause = "ПАУЗА"
+no_record = "ПУСТО"
+leaving = "УХОД"
+coming = "ДАЛЕЕ"
+
+[lists]
+up_next = "ДАЛЕЕ"
+your_playlists = "ВАШИ ПЛЕЙЛИСТЫ"
+themes = "ТЕМЫ"
+languages = "ЯЗЫКИ"
+search_empty = "Нажмите / для поиска"
+welcome = "Найдите песню или исполнителя в YouTube Music."
+# Stands before the name of ytmcli's author.
+made_by = "автор:"
+queue_empty = "Очередь пуста. Песни появятся здесь, когда что-нибудь заиграет."
+playlists_loading = "Загружаются ваши плейлисты…"
+playlists_window = "Войдите в другом окне, чтобы продолжить."
+playlists_guest = "Войдите через Google, чтобы увидеть свои плейлисты."
+playlists_offline = "Ожидание YouTube Music."
+no_playlists = "У вас пока нет плейлистов."
+new_playlist = "НОВЫЙ ПЛЕЙЛИСТ"
+playlist_empty = "Песен пока нет. Выберите песню в другом месте и нажмите a, чтобы добавить её."
+nothing = "Здесь ничего нет."
+# For themes and languages: who made them, and a mark for those that the user has made.
+author = "автор: {author}"
+yours = "ваше"
+# Stands behind a language that a computer has translated.
+unchecked = "ещё никто не проверил"
+theme_hint = "Создайте свою: {command}"
+language_hint = "Исправьте или добавьте язык: {command}"
+# The first entry in the list of languages.
+automatic = "Автоматически"
+automatic_about = "язык этого компьютера"
+too_small = "Пожалуйста, увеличьте это окно."
+
+# What the keys do, in the line at the bottom. As short as possible.
+[footer]
+play = "пуск"
+pause = "пауза"
+next = "далее"
+help = "справка"
+leave = "закрыть, играть дальше"
+quit = "стоп и выход"
+search = "поиск"
+add = "в плейлист"
+open = "открыть"
+play_all = "играть всё"
+new = "новый"
+change = "изменить"
+delete = "удалить"
+take_out = "убрать"
+move_song = "сдвинуть"
+back = "назад"
+done = "готово"
+cancel = "отмена"
+keep_theme = "оставить тему"
+keep_language = "оставить язык"
+sing = "петь отсюда"
+follow = "следовать"
+
+# What the user is waiting for.
+[busy]
+searching = "Поиск…"
+playlists = "Загружаются ваши плейлисты…"
+opening = "Открывается плейлист…"
+starting = "Музыка запускается…"
+saving = "Сохранение…"
+
+# The list of all keys.
+[help]
+play = "пуск или пауза"
+skip = "следующая, предыдущая песня"
+seek = "10 секунд назад, вперёд"
+volume = "громкость"
+shuffle = "перемешать, повтор"
+search = "поиск"
+choose = "выбрать и включить"
+play_all = "включить весь плейлист"
+follow = "текст: следовать за музыкой"
+like = "лайк, добавить в плейлист"
+like_playing = "то же для играющей песни"
+playlists = "новый плейлист, изменить"
+take_out = "убрать, вернуть, сдвинуть"
+tabs = "от поиска до текста"
+sign_in = "войти, выйти"
+settings = "настройки"
+player = "другой проигрыватель сверху"
+cover = "обложка альбома"
+looks = "темы, языки"
+update = "обновить ytmcli"
+browser = "YouTube Music в браузере"
+leave = "закрыть, музыка играет дальше"
+quit = "остановить музыку и выйти"
+function_keys = "вкладки, даже при вводе"
+music_keys = "назад, пуск, далее"
+note = "Медиаклавиши и мышь тоже работают."
+unofficial = "Не связано с YouTube."
+
+[dialogs]
+cancel = "ОТМЕНА"
+close = "ЗАКРЫТЬ"
+
+[sign_out]
+question = "Выйти из аккаунта Google?"
+about = "ytmcli забудет его, и музыка остановится."
+
+# Where a Mac keeps the sign-in.
+[keychain]
+title = "ВАШ ВХОД"
+question = "Где ytmcli хранить ваш вход в Google?"
+folder = "Личная папка"
+folder_about = "Никогда не спрашивает пароль. Другие пользователи этого Mac не могут её прочитать, но запущенные вами программы могли бы."
+keychain = "Связка ключей macOS"
+keychain_about = "Защищает и скопированные файлы, например резервные копии. После каждого обновления macOS спрашивает пароль."
+recommended = "РЕКОМЕНДУЕТСЯ"
+stops_and_opens = "Музыка остановится, и откроется окно входа."
+stops = "Музыка остановится, а очередь очистится."
+enter_opens = "enter открывает окно входа, esc отменяет"
+enter_keeps = "enter оставляет как есть, esc отменяет"
+
+[settings]
+on = "ВКЛ"
+off = "ВЫКЛ"
+player = "Проигрыватель"
+player_about = "То, что играет музыку слева вверху. Щелчок по названию тоже меняет его."
+theme = "Тема"
+theme_about = "Все цвета. Можно создать и свои: {command}"
+language = "Язык"
+language_about = "На чём говорит ytmcli. Можно исправить язык или добавить свой: {command}"
+automatic = "АВТОМАТИЧЕСКИ"
+sharp_covers = "Чёткие обложки"
+sharp_covers_about = "Показывает альбомы настоящими картинками, ваш терминал это умеет. {off} рисует их символами."
+updates = "Новые версии"
+updates_ask = "СПРАШИВАТЬ"
+updates_automatic = "АВТОМАТИЧЕСКИ"
+updates_about = "{ask} показывает вопрос, {automatic} устанавливает их в фоне, {off} никогда их не ищет."
+updates_impossible = "Эта копия собрана из исходного кода и не может заменить себя. Это для установленных копий."
+opening = "Заставка"
+opening_about = "Играет, пока запускается ytmcli. Любая клавиша её пропускает."
+sign_in = "Вход в Google"
+sign_in_about = "Где ytmcli хранит ваш вход в Google на этом Mac. После изменения нужно войти ещё раз."
+keys = "enter меняет, esc закрывает"
+
+[update]
+unpacking = "Распаковка версии {version}…"
+downloading = "Загрузка версии {version}…"
+restarts = "Когда всё будет готово, ytmcli перезапустится сам."
+hide = "СКРЫТЬ"
+news = "Вышла версия {version}!"
+about = "У вас {version}. Всё установится само."
+now = "ОБНОВИТЬ СЕЙЧАС"
+later = "ПОЗЖЕ"
+always = "Устанавливать новые версии автоматически"
+
+# The dialogs about playlists.
+[playlists]
+add_title = "ДОБАВИТЬ В ПЛЕЙЛИСТ"
+looking = "Поиск ваших плейлистов…"
+in_there = "уже там"
+only_you = "Его будете видеть только вы. Это можно изменить позже."
+first_song = '"{song}" станет его первой песней.'
+until_now = "До сих пор: {name}"
+create = "СОЗДАТЬ"
+rename = "ПЕРЕИМЕНОВАТЬ"
+name = "Название"
+change_title = "ИЗМЕНИТЬ ПЛЕЙЛИСТ"
+who = "Кто может видеть {playlist}?"
+nobody = "Только вы"
+link = "Все, у кого есть ссылка"
+everyone = "Все"
+now = "СЕЙЧАС"
+delete = "УДАЛИТЬ"
+delete_question = "Удалить {playlist}?"
+delete_about = "Это нельзя отменить. Сами песни останутся."
+leave = "УБРАТЬ"
+leave_question = "Убрать {playlist} из вашей библиотеки?"
+leave_about = "Он принадлежит другому человеку и останется в YouTube Music."
+# How many songs a new playlist has.
+one_song = "1 песня"
+no_songs = "Песен пока нет"
+
+# The karaoke stage.
+[lyrics]
+title = "КАРАОКЕ"
+nothing_plays = "Включите песню, чтобы подпевать."
+waiting = "Ожидание песни…"
+looking = "Поиск текста…"
+try_again = "Нажмите 4, чтобы попробовать ещё раз."
+none = "Для этой песни нет текста."
+none_about = "Его нет ни в LRCLIB, ни в YouTube Music."
+no_timing = "Для этой песни нет разметки по времени, поэтому текст не следует за музыкой."
+no_timing_because = "{reason}, поэтому текст не следует за музыкой. Нажмите 4, чтобы попробовать ещё раз."
+scroll = "Прокручивайте клавишами ↑ ↓ или мышью."
+source = "Источник: {name}"
+
+# News in the line at the bottom. They disappear after a few seconds.
+[news]
+macos_asks = "Возможно, macOS спрашивает пароль. Выберите «Разрешать всегда», чтобы продолжить."
+no_browser_inside = "ytmcli теперь работает без браузера. Нажмите i, чтобы войти ещё раз."
+signed_out = "Вы вышли из аккаунта."
+nobody_signed_in = "Никто не вошёл. Нажмите i, чтобы попробовать ещё раз. Другие способы: `ytm login --help`."
+window_open = "Войдите в новом окне. Оно закроется само в течение полуминуты."
+installed = "Версия {version} установлена. Нажмите u, чтобы перезапустить, или просто слушайте дальше."
+update_failed = "Обновить не удалось: {reason}"
+not_saved = "Не удаётся сохранить настройки: {reason}"
+no_browser = "Браузер не открылся. Адрес: {address}"
+newest = "У вас самая новая версия."
+no_volume = "Сначала включите что-нибудь, потом меняйте громкость."
+already_signed_in = "Вы уже вошли. Нажмите o, чтобы выйти."
+new_place = "Готовится новое место для вашего входа…"
+not_signed_in = "Вы не вошли. Нажмите i, чтобы войти."
+signing_out = "Выход из аккаунта…"
+opening = "{address} открывается в браузере…"
+player_too_large = "Видно в окне побольше: {player}"
+no_cover = "Без песни нет обложки. Нажмите /, чтобы найти песню."
+cover_too_large = "Для обложки нужно окно побольше."
+theme_kept = "Выбрана тема {theme}."
+language_kept = "Язык ytmcli теперь: {language}."
+later = "Хорошо. Нажмите u, когда захотите обновить."
+no_theme = "{file} — не тема. {problem}"
+no_language = "{file} — не язык. {problem}"
+built_from_source = "Эта копия собрана из исходного кода, поэтому не может обновить себя."
+looking_for_update = "Поиск новой версии…"
+nothing_to_play = "Пока нечего играть. Нажмите / для поиска."
+needs_account = "Для плейлистов и лайков нужен аккаунт. Нажмите i, чтобы войти."
+choose_song = "Сначала выберите песню."
+liked = '"{song}" теперь в вашем Liked Music.'
+unliked = '"{song}" больше нет в вашем Liked Music.'
+is_back = '"{song}" снова на месте.'
+nothing_to_put_back = "Возвращать нечего."
+already_in = '"{song}" уже есть в {playlist}.'
+added = '"{song}" теперь в {playlist}.'
+taken_out = '"{song}" больше нет в {playlist}. Нажмите z, чтобы вернуть.'
+not_yours = "Этот плейлист принадлежит другому человеку."
+open_first = "Сначала откройте один из своих плейлистов, потом двигайте песни."
+cannot_move = "Песни этого плейлиста нельзя двигать."
+choose_playlist = "Сначала выберите один из своих плейлистов. Нажмите 3, чтобы увидеть их."
+fixed_playlist = "Этим плейлистом управляет сам YouTube Music. Менять можно только песни."
+cannot_change = "{playlist} принадлежит другому человеку, изменить его нельзя."
+deleted = "Плейлист {playlist} удалён."
+left = "Плейлиста {playlist} больше нет в вашей библиотеке."
+renamed = "Теперь он называется {name}."
+created_with = '"{song}" — первая песня в {playlist}.'
+created = "Плейлист {playlist} ждёт первую песню."
+shown_to_nobody = "Теперь {playlist} видите только вы."
+shown_to_link = "Теперь {playlist} видят все, у кого есть ссылка."
+shown_to_everyone = "Теперь {playlist} видят все."
+
+# ---- The commands ----
+
+# What `ytm --help` and the tab key say about each command.
+[usage]
+about = "YouTube Music в вашем терминале"
+about_more = "Без команды открывается проигрыватель на весь экран. Команды управляют той же музыкой из любого терминала."
+credit = "Автор: Arcphysx. Не связано с YouTube и Google."
+usage = "Использование:"
+commands = "Команды"
+arguments = "Аргументы"
+options = "Параметры"
+help = "Показать эту справку"
+help_command = "Показать справку по команде"
+version = "Показать версию"
+play = "Включить песню или продолжить после паузы"
+pause = "Поставить музыку на паузу"
+toggle = "Пауза или продолжение"
+next = "Включить следующую песню"
+prev = "Включить предыдущую песню"
+seek = "Перейти ко времени (90, 1:30) или на несколько секунд (+10, -10)"
+volume = "Показать громкость или изменить её (40, +5, -5)"
+shuffle = "Перемешать очередь"
+repeat = "Переключить: без повтора, повтор всех, повтор одной"
+search = "Показать найденные песни"
+queue = "Показать очередь"
+lyrics = "Показать текст текущей песни"
+like = "Поставить лайк играющей песне"
+like_song = "Вместо неё взять песню, которая лучше всего подходит к этим словам"
+unlike = "Убрать лайк"
+unlike_song = "Убрать его у песни, которая лучше всего подходит к этим словам"
+add = "Добавить играющую песню в один из ваших плейлистов"
+add_song = "Вместо неё добавить песню, которая лучше всего подходит к этим словам"
+remove = "Убрать играющую песню из одного из ваших плейлистов"
+remove_song = "Вместо неё убрать песню с этими словами в названии или имени исполнителя"
+playlists = "Показать ваши плейлисты или изменить их"
+playlists_show = "Показать песни плейлиста"
+playlists_create = "Создать плейлист, который видите только вы"
+playlists_rename = 'Дать плейлисту другое название: rename "Road trip" "Trips"'
+playlists_share = 'Выбрать, кто видит плейлист: share "Road trip" link'
+playlists_with = "Только вы, те, у кого есть ссылка, или все"
+playlists_delete = "Удалить плейлист"
+playlist = "Включить один из ваших плейлистов по названию"
+theme = "Выбрать цвета проигрывателя по названию"
+themes = "Показать темы или создать свою"
+themes_new = 'Начать свою тему: new "My theme"'
+themes_author = "Кто её создал, под именем, которое могут видеть все"
+themes_check = "Проверить, что тема полная и хорошо читается"
+themes_file = "Название вашей темы или файл"
+language = "Выбрать язык по названию, auto — язык этого компьютера"
+languages = "Показать языки или добавить новый"
+languages_new = "Начать или исправить перевод: new de"
+languages_code = "Код языка, например de или pt-BR"
+languages_check = "Проверить, что перевод полный и в порядке"
+languages_file = "Код языка или файл"
+status = "Показать, что играет"
+status_json = "Показать в виде JSON, для скриптов"
+login = "Войти через Google в вашем браузере"
+login_paste = "Вместо этого скопировать вход из любого браузера"
+login_window = "Использовать окно самого ytmcli, даже если есть подходящий браузер"
+logout = "Выйти и забыть аккаунт Google"
+window = "Открыть сам YouTube Music в вашем браузере"
+quit = "Остановить музыку и проигрыватель в фоне"
+update = "Установить самую новую версию ytmcli"
+completions = "Научить клавишу tab дополнять эти команды в вашей оболочке"
+completions_shell = "Показать правила для этой оболочки, а не настраивать её"
+uninstall = "Удалить ytmcli с этого компьютера"
+yes = "Не спрашивать заранее"
+
+# What the commands answer.
+[commands]
+starting = "YouTube Music запускается…"
+no_browser_inside = "Эта версия работает без браузера. Если вы входили раньше, выполните `ytm login` ещё раз."
+liked = "{song} теперь в вашем Liked Music."
+unliked = "{song} больше нет в вашем Liked Music."
+added = "{song} теперь в {playlist}."
+taken_out = "{song} больше нет в {playlist}."
+seen_by_nobody = "видите только вы"
+seen_by_link = "видят все, у кого есть ссылка"
+seen_by_everyone = "видят все"
+created = "Плейлист {playlist} готов. Его видите только вы."
+renamed = "Плейлист {playlist} теперь называется {name}."
+shown_to_nobody = "{playlist} видите только вы."
+shown_to_link = "{playlist} видят все, у кого есть ссылка."
+shown_to_everyone = "{playlist} видят все."
+# Stands behind every question. The capital letter is what enter alone means. y works in every language.
+yes_or_no = "[д/Н]"
+# Every answer that means yes, in small letters, with a space in between.
+yes = "д да y yes"
+delete_question = "Удалить {playlist}? Это нельзя отменить. Песен в нём: {count}."
+nothing_changed = "Ничего не изменилось."
+deleted = "Плейлист {playlist} удалён."
+not_running = "ytmcli не запущен."
+nothing_plays = "Ничего не играет."
+playing = "Играет: {song}"
+paused = "На паузе: {song}"
+volume = "громкость {volume}"
+repeat_all = "повтор всех"
+repeat_one = "повтор одной"
+loading = "YouTube Music загружается."
+guest = "Вход не выполнен."
+premium = "Вход выполнен, есть YouTube Music Premium."
+signed_in = "Вход выполнен."
+window_open = "Окно входа открыто."
+offline = "YouTube Music недоступен."
+how_to_paste = """
+Войти для ytmcli можно в вашем собственном браузере:
+
+  1  Откройте приватное окно и войдите на https://music.youtube.com
+  2  Откройте там инструменты разработчика и вкладку Network. Фильтр: "browse"
+  3  Нажмите Explore. Затем правой кнопкой по новой строке: Copy > Copy as cURL
+     (в Windows: Copy as cURL (bash))
+  4  Закройте окно, не выходя из аккаунта, иначе Google скоро завершит этот вход
+
+Вставьте сюда. Ради вашей безопасности текст не виден."""
+already_signed_in = "Вы уже вошли."
+now_signed_in = "Вы вошли."
+window_opened = "Войдите в открывшемся окне. Не позже чем через полминуты оно закроется само."
+recommended = "(рекомендуется)"
+choose_place = "Выберите 1 или 2"
+now_signed_out = "Вы вышли из аккаунта."
+not_signed_in = "Вы не вошли."
+newest = "У вас самая новая версия, {version}."
+installed = "ytmcli {version} установлен."
+engine_stopped = "Движок проигрывателя остановился."
+keeps_playing = "Музыка играет дальше. `ytm` вернёт этот экран, `ytm quit` остановит её."
+
+# The commands about themes and languages.
+[own]
+themes_help = "`ytm theme <name>` выбирает тему, `ytm themes new <name>` начинает свою."
+theme_kept = "Выбрана тема {theme}. Проигрыватель покажет её при следующем открытии."
+theme_file = "Ваша тема в файле {file}"
+theme_steps = """
+1. Выберите её: нажмите t в проигрывателе или выполните `ytm theme {id}`.
+2. Измените цвета в любом редакторе. Проигрыватель покажет их сразу после сохранения.
+3. Проверьте, что всё хорошо читается: `ytm themes check {id}`.
+4. Поделитесь со всеми: {address}"""
+theme_in_order = "{theme}: всё в порядке. Поделитесь со всеми: {address}"
+languages_help = "`ytm language <name>` выбирает язык, `ytm language auto` — язык этого компьютера."
+languages_help_new = "`ytm languages new <code>` исправляет язык или добавляет ваш."
+translated = "переведено {percent}%"
+language_kept = "Язык ytmcli теперь: {language}."
+language_file = "Ваш перевод в файле {file}"
+language_steps = """
+1. Выберите его: нажмите L в проигрывателе или выполните `ytm language {id}`.
+2. Переводите в любом редакторе. Проигрыватель покажет перевод сразу после сохранения.
+3. Проверьте, что всё в порядке: `ytm languages check {id}`.
+4. Поделитесь со всеми: {address}"""
+language_in_order = "{language}: всё в порядке. Поделитесь со всеми: {address}"
+still_english = "Пока на английском: {texts}"
+
+[uninstall]
+nothing = "Удалять нечего."
+intro = "Это удалит ytmcli с этого компьютера:"
+stays = "Ваш аккаунт Google, плейлисты и музыка останутся как есть."
+own_files = "То, что вы создали сами, останется в {folder}."
+question = "Удалить всё это?"
+nothing_removed = "Ничего не удалено."
+done = "Кассета вынута. ytmcli больше нет. Спасибо, что слушали!"
+from_source = "Эта копия собрана из исходного кода. Она останется в {folder}."
+also_holds = "{folder} останется, потому что там есть ещё: {files}"
+# What each entry in the list of traces is.
+keychain = "защищает ваш вход в Google"
+home = "ваши настройки и вход в Google"
+cache = "то, что можно скачать снова"
+leftovers = "осталось от окна входа"
+tab_key = "строки для клавиши tab"
+sandbox = "для песочницы окна входа (спросит пароль)"
+search_path = "запись, по которой находится ytm"
+command = "команда"
+app = "приложение"
+temporary_files = "временные файлы"
+in_keychain = '"{name}" в связке ключей macOS'
+
+# `ytm completions`, which lets the tab key complete the commands.
+[shell]
+power_line = "Добавьте эту строку в файл запуска PowerShell, и клавиша tab будет дополнять команды ytm:"
+power_file = "`notepad $PROFILE` открывает этот файл. PowerShell читает его, только если скрипты разрешены."
+already = "Клавиша tab уже дополняет команды ytm благодаря {file}."
+done = "Клавиша tab теперь дополняет команды ytm в каждом новом терминале. Это задано в {file}."
+this_terminal = "Чтобы это работало и в этом терминале, выполните: {command}"
+not_found = "Ваша оболочка пока не находит `ytm`, потому что эта копия не установлена. Создайте ссылку:"
+
+# ---- What can go wrong ----
+
+# These follow "ytm: " or a colon, so they begin with a small letter and have no full stop.
+[errors]
+no_terminal = "проигрывателю нужен терминал. Смотрите `ytm --help`"
+nothing_plays = "ничего не играет"
+nothing_plays_hint = "ничего не играет. Попробуйте `ytm play <song>`"
+nothing_plays_song = "ничего не играет. Назовите песню с помощью --song"
+no_songs = "песни не найдены"
+queue_empty = "очередь пуста"
+no_playlist = 'у вас нет плейлиста "{name}"'
+several_playlists = '"{name}" подходит к нескольким плейлистам: {playlists}'
+same_playlists = 'у вас несколько плейлистов "{name}". Выберите один в проигрывателе на весь экран'
+not_yours = "{playlist} — не ваш плейлист, изменить его нельзя"
+already_in = "{song} уже есть в {playlist}"
+not_in = "{song} нет в {playlist}"
+several_songs = '"{words}" подходит к нескольким песням в {playlist}:'
+nobody_here = "здесь некому это подтвердить. Добавьте --yes, чтобы продолжить"
+seek_format = "укажите секунды, м:сс, либо +10 и -10 для перехода"
+volume_format = "укажите число от 0 до 100, либо +5 и -5 для изменения"
+not_signed_in = "вы не вошли. Окно закрыли слишком рано, или Google не согласился"
+offline = "YouTube Music недоступен"
+neither = "это не 1 и не 2"
+choice_not_saved = "не удаётся сохранить ваш выбор"
+no_browser = "браузер не открылся. Адрес: {address}"
+nothing_pasted = "ничего не вставлено"
+built_from_source = "эта копия собрана из исходного кода. Обновите код и соберите заново или используйте установщик"
+# The engine is the program that plays in the background.
+odd_answer = "движок дал неожиданный ответ"
+unknown_message = "движок прислал что-то неизвестное: {reason}"
+no_answer = "YouTube Music не ответил"
+no_answer_macos_asks = "YouTube Music не ответил. Если macOS спрашивает пароль, выберите «Разрешать всегда»"
+lost = "связь с движком потеряна"
+engine_stopped = "движок проигрывателя остановился ({status})"
+engine_chosen = "Это был {program}, потому что задана YTMCLI_ENGINE"
+engine_late = "движок проигрывателя не запустился вовремя"
+engine_gone = "движок остановился"
+engine_stays = "запущенный движок не завершается"
+engine_missing = "нет движка проигрывателя. Его создаёт `cargo build`"
+engine_start = "не удаётся запустить движок проигрывателя {program}"
+no_folder = "не удаётся создать папку ytmcli"
+no_log = "не удаётся записать журнал движка"
+no_place = "не удаётся подготовить место для вашего входа"
+old_browser = "не удаётся удалить браузер старой версии"
+keychain = "связка ключей отказала"
+# Updates.
+no_release = "выпусков не найдено"
+file_missing = "нет файла {file}"
+releases_offline = "выпуски недоступны"
+odd_version = "у выпуска неизвестная версия"
+installing = "другой ytmcli уже устанавливает её"
+not_installed = "не удаётся установить версию {version}"
+no_signature = "не удаётся проверить подпись"
+not_signed = "автор ytmcli не подписал её, это может быть подделка"
+does_not_run = "она не работает на этом компьютере"
+not_for_computer = "её нет в виде {file}"
+broke_off = "загрузка прервалась"
+damaged = "загруженный файл повреждён"
+not_unpacked = "не удаётся распаковать загруженный файл"
+# Lyrics.
+lrclib_offline = "LRCLIB недоступен"
+lrclib_odd = "LRCLIB прислал что-то неизвестное"
+# Uninstalling and the shell.
+updating = "ytmcli сейчас обновляется. Попробуйте снова, когда это закончится"
+stop_first = "сначала должен остановиться проигрыватель"
+not_removed = "не удаётся удалить {name}"
+close_windows = "сначала закройте все другие окна с ytm"
+run_yourself = "выполните это сами: {command}"
+no_shell = "ваша оболочка — не zsh, bash или fish, поэтому ytm не может дополнять в ней команды"
+not_read = "не удаётся прочитать {file}"
+not_changed = "не удаётся изменить {file}"
+# Themes and languages.
+no_theme = 'нет темы "{name}". Есть: {names}'
+no_theme_file = 'нет файла темы "{name}"'
+no_language = 'нет языка "{name}". Есть: {names}'
+no_language_file = 'нет файла языка "{name}"'
+no_code = '"{name}" — не код языка, как de или pt-BR'
+no_letters = "в названии нужна буква или цифра"
+exists = "{file} уже существует"
+not_ready = "{name}: ещё не готово"
+# Mistakes in a command.
+unknown_command = "нет команды '{name}'"
+unknown_option = "'{name}' здесь не ожидается"
+missing = "чего-то не хватает: {names}"
+wrong_value = "'{value}' не подходит для {name}"
+wrong_value_because = "'{value}' не подходит для {name}: {reason}"
+conflict = "{name} нельзя использовать вместе с {others}"
+similar = "Возможно, вы имели в виду '{name}'?"
+possible = "Возможно: {values}"
+more_help = "Подробнее: `{command}`"
+
+# What `ytm themes check` finds.
+[theme]
+low_contrast = "{front} плохо видно на {back}: контраст {contrast}, а нужно {needed}"
+no_color = '"{text}" — не цвет вида "#ff5cab"'
+name_length = "в названии должно быть от 1 до {longest} символов"
+line = "строка {line}: {problem}"
+file_name = "файл должен называться {file}, как и тема"
+no_author = "у автора пока нет имени. Подойдёт любое, которое могут видеть все"
+sky_top = "верх неба"
+sky_horizon = "горизонт неба"
+
+# What `ytm languages check` finds.
+[language]
+unknown = "{text}: в ytmcli нет такого текста"
+no_text = "{text}: это должен быть текст в кавычках"
+lacks = "{text}: не хватает {placeholder}"
+invents = "{text}: {placeholder} здесь ничего не значит"
+unprintable = "{text}: в нём есть символ, который нельзя показать"
+one_line = "{text}: это должна быть одна строка"
+too_long = "{text}: здесь {columns} столбцов, а помещается {limit}"
+no_name = "языку нужно название"
+file_name = "файл должен называться по коду языка, например de.toml или pt-BR.toml"
+nobody = "переводчик пока не указан. Подойдёт любое имя, которое могут видеть все"
+
+# What the engine and YouTube Music say. ytmcli finds these by their English text,
+# so what is in quotes here has to be the same as in crates/engine.
+[engine]
+offline = "YouTube Music недоступен. Проверьте подключение."
+refused = "YouTube Music отказал (ошибка {code})"
+odd_answer = "YouTube Music дал ответ, который ytmcli не понимает"
+not_let_in = "YouTube Music не впустил ytmcli"
+nothing_here = "YouTube Music ничего здесь не показал"
+unknown_sign_in = "Google не знает этот вход или завершил его. Войдите снова"
+no_sign_in_pasted = "здесь нет входа в YouTube Music"
+no_songs = "песни не найдены"
+nothing_plays = "ничего не играет"
+not_playable = "YouTube Music не играет это здесь: {reason}"
+no_format = "YouTube Music не предлагает эту песню в формате, который ytmcli умеет играть"
+not_started = "YouTube Music это не запустил. Возможно, нужен Premium или вход."
+last_song = "это последняя песня в очереди"
+not_in_queue = "такой песни нет в очереди"
+playlist_empty = "этот плейлист пуст"
+playlists_guest = "войдите, чтобы увидеть свои плейлисты"
+changes_guest = "сначала войдите. Для плейлистов и лайков нужен аккаунт"
+no_lyrics = "в YouTube Music нет текста этой песни"
+already_in = "эта песня уже там"
+not_done = "YouTube Music этого не сделал"
+not_done_because = "YouTube Music этого не сделал: {reason}"
+not_created = "YouTube Music не создал этот плейлист"
+no_name = "плейлисту нужно название"
+bad_name = "YouTube Music не допускает < и > в названии"
+long_name = "название слишком длинное. YouTube Music допускает {count} символов"
+no_sound = "у этого компьютера нет вывода звука"
+sound_fails = "вывод звука не работает: {reason}"
+no_window = "здесь нет окна входа. Используйте `ytm login --paste`"
+window_fails = "окно входа не открывается: {reason}"
+window_packages = "окну входа нужен WebKitGTK ({packages}). Или используйте `ytm login --paste`"
+window_sandbox = "окну входа нужна песочница, которую эта система блокирует. Установщик может её разрешить. Или используйте `ytm login --paste`"
+window_closed = "окно входа здесь не открывается. Или используйте `ytm login --paste`"

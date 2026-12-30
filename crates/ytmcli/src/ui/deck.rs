@@ -3,10 +3,13 @@
 use super::{
     AUTHOR, BARS, Canvas, clock, cut_end, fit, join,
     machines::{LARGE, SMALL},
+    pad,
 };
 use crate::{
     app::{Action, TargetKind},
+    language::say,
     motion::{BANDS, LOADING},
+    settings::Machine,
     theme::mix,
 };
 use ratatui::{
@@ -16,6 +19,24 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 use ytmcli_protocol::Repeat;
+
+/// The volume, step by step.
+const STEPS: [&str; 10] = ["▁", "▂", "▂", "▃", "▄", "▄", "▅", "▆", "▇", "█"];
+
+/// The volume control has a name, the steps and a number.
+fn volume_width() -> u16 {
+    (say::deck::volume().width() + 1 + STEPS.len() + 4) as u16
+}
+
+fn stereo(machine: Machine) -> String {
+    say::deck::name(machine.name())
+}
+
+/// The name of a key on the deck. If the letter on the keyboard is not in it, that
+/// stands in front.
+fn with_letter(letter: char, name: &str) -> String {
+    if name.contains(letter) { name.into() } else { format!("{letter} {name}") }
+}
 
 impl Canvas<'_> {
     /// Draws the deck at the top of the area and returns its height.
@@ -30,27 +51,29 @@ impl Canvas<'_> {
         let brand = self.style(self.theme.muted).add_modifier(Modifier::DIM);
         let machine = self.app.settings.machine;
         // The name changes the machine, and says so.
-        let name = Rect { x: area.x + 1, y: area.y, width: machine.name().len() as u16 + 9, height: 1 };
+        let name = Rect { x: area.x + 1, y: area.y, width: stereo(machine).width() as u16 + 2, height: 1 };
         let title = match size {
             Some(_) if self.is_hovered(name) => {
                 Line::styled(format!(" m ► {} ", machine.next().name()), self.style(self.theme.display))
             }
-            _ => Line::styled(format!(" STEREO {} ", machine.name()), brand),
+            _ => Line::styled(format!(" {} ", stereo(machine)), brand),
         };
         let inner = self.panel(area, title);
         if let Some(size) = size {
             self.target(name, TargetKind::Button(Action::NextMachine));
             if !self.app.motion.medium.title.is_empty() {
-                const WIDTH: u16 = 11;
-                let lamp = if self.app.settings.shows_cover { "COVER ●" } else { "COVER ○" };
+                let light = if self.app.settings.shows_cover { "●" } else { "○" };
+                let lamp = format!("{} {light}", say::deck::cover());
                 // Above the right edge of the machine, or as close as the name allows.
-                let x = area.x + 2 + (size.width - WIDTH).max(24);
-                self.button(x, area.y, "C", lamp, Action::Cover);
+                let left = size.width.saturating_sub(lamp.width() as u16 + 4);
+                let x = area.x + 2 + left.max(name.width + 1).max(24);
+                self.button(x, area.y, "C", &lamp, Action::Cover);
             }
         }
-        let width = AUTHOR.len() as u16 + 5;
+        let by = format!("{} ", say::deck::by());
+        let width = (AUTHOR.len() + by.width()) as u16 + 2;
         let x = self.text(area.right() - width - 2, area.y, 1, " ", brand);
-        let x = self.credit(x, area.y, "by ", brand);
+        let x = self.credit(x, area.y, &by, brand);
         self.text(x, area.y, 1, " ", brand);
         let inner = Rect { x: inner.x + 1, width: inner.width - 2, ..inner };
         if let Some(size) = size {
@@ -74,27 +97,34 @@ impl Canvas<'_> {
         let theme = self.theme;
         let player = self.app.player.clone();
         let (lamp, state) = match () {
-            _ if player.track.is_none() => (theme.line, "■ STOPPED"),
-            _ if player.playing => (theme.good, "► PLAYING"),
-            _ => (theme.display, "▌▌PAUSED"),
+            _ if player.track.is_none() => (theme.line, format!("■ {}", say::deck::stopped())),
+            _ if player.playing => (theme.good, format!("► {}", say::deck::playing())),
+            _ => (theme.display, format!("▌▌{}", say::deck::paused())),
         };
         let unlit = theme.line;
         let (repeat, repeat_lamp) = match player.repeat {
-            Some(Repeat::All) => ("REPEAT ALL", theme.display),
-            Some(Repeat::One) => ("REPEAT ONE", theme.display),
-            _ => ("REPEAT", unlit),
+            Some(Repeat::All) => (say::deck::repeat_all(), theme.display),
+            Some(Repeat::One) => (say::deck::repeat_one(), theme.display),
+            _ => (say::deck::repeat(), unlit),
         };
         let shuffle_lamp = if player.shuffle == Some(true) { theme.display } else { unlit };
-        let mut lamps = vec![Span::styled(state, Style::new().fg(lamp).bold()), Span::raw("   ")];
-        lamps.extend([Span::styled("SHUFFLE", shuffle_lamp), Span::raw("  "), Span::styled(repeat, repeat_lamp)]);
-        let after_lamps = self.text(area.x, area.y, area.width, Line::from(lamps), Style::new());
+        let position = clock(self.app.position());
+        let total = format!("/ {}", clock(player.duration));
+        // In a small deck, the time stands in the same row.
+        let room =
+            if large { area.width } else { area.width.saturating_sub((position.len() + total.len()) as u16 + 3) };
+        let state = Span::styled(state, Style::new().fg(lamp).bold());
+        let (shuffle, repeat) = (Span::styled(say::deck::shuffle(), shuffle_lamp), Span::styled(repeat, repeat_lamp));
+        let lamps = Line::from(vec![state.clone(), Span::raw("   "), shuffle, Span::raw("  "), repeat]);
+        let lamps = if lamps.width() <= room.into() { lamps } else { state.into() };
+        let after_lamps = self.text(area.x, area.y, room, lamps, Style::new());
 
         let (title, detail) = match &player.track {
             Some(track) => {
-                let name = if track.title.is_empty() { "Loading…" } else { &track.title };
+                let name = if track.title.is_empty() { say::deck::loading() } else { &track.title };
                 (name.to_owned(), join(&track.artist, &track.album))
             }
-            None => ("Nothing inserted".into(), "Press / and search for a song".into()),
+            None => (say::deck::empty().into(), say::deck::empty_hint().into()),
         };
         // A new song lights up like a sign that was just switched on.
         let light = 0.2 + 0.8 * self.app.motion.share(self.app.motion.loaded, LOADING);
@@ -116,9 +146,7 @@ impl Canvas<'_> {
         let detail_color = mix(theme.panel, theme.detail, light);
         self.text(area.x, area.y + 2, area.width, fit(&detail, area.width), self.style(detail_color));
 
-        let total = format!("/ {}", clock(player.duration));
         let glow = self.style(if player.track.is_some() { theme.display } else { theme.line });
-        let position = clock(self.app.position());
         if large {
             let bottom = area.bottom() - 1;
             let x = self.big_clock(area.x, bottom - 2, &position, glow) + 1;
@@ -233,17 +261,35 @@ impl Canvas<'_> {
     /// the keys on the keyboard.
     fn keys(&mut self, area: Rect, tall: bool) {
         let theme = self.theme;
-        let is_named = area.width >= 78;
-        let is_short = area.width < 58;
-        let play = if self.app.player.playing { "▌▌ PAUSE" } else { "►  PLAY " };
-        let keys = [
-            (if is_named { "◄◄ BACK" } else { "◄◄" }, 'B', Action::Previous),
-            (play, ' ', Action::Toggle),
-            (if is_named { "NEXT ►►" } else { "►►" }, 'N', Action::Next),
-            (if is_short { "SHUF" } else { "SHUFFLE" }, 'S', Action::Shuffle),
-            (if is_short { "REP" } else { "REPEAT" }, 'R', Action::Repeat),
-        ];
-        let padding = if is_named { 2 } else { 1 };
+        // Both have the same width, so that nothing moves when the music stops.
+        let (play, pause) = (format!("►  {}", say::deck::play()), format!("▌▌ {}", say::deck::pause()));
+        let width = play.width().max(pause.width());
+        let play = pad(if self.app.player.playing { &pause } else { &play }, width);
+        let (back, next) = (with_letter('B', say::deck::back()), with_letter('N', say::deck::next()));
+        let (back, next) = (format!("◄◄ {back}"), format!("{next} ►►"));
+        let (shuffle, repeat) = (with_letter('S', say::deck::shuffle()), with_letter('R', say::deck::repeat()));
+        // The longest words that leave room for the volume.
+        let keys = |has_arrows_only: bool, is_short: bool| {
+            let (back, next) =
+                if has_arrows_only { ("◄◄".into(), "►►".into()) } else { (back.clone(), next.clone()) };
+            let (shuffle, repeat) = match is_short {
+                true => (say::deck::shuffle_short().to_owned(), say::deck::repeat_short().to_owned()),
+                false => (shuffle.clone(), repeat.clone()),
+            };
+            [
+                (back, 'B', Action::Previous),
+                (play.clone(), ' ', Action::Toggle),
+                (next, 'N', Action::Next),
+                (shuffle, 'S', Action::Shuffle),
+                (repeat, 'R', Action::Repeat),
+            ]
+        };
+        let choices = [(keys(false, false), 2), (keys(false, false), 1), (keys(true, false), 1)];
+        let is_right = |(keys, padding): &([(String, char, Action); 5], u16)| {
+            let width: u16 = keys.iter().map(|(label, ..)| label.width() as u16 + 2 * padding + 1).sum();
+            width + volume_width() <= area.width
+        };
+        let (keys, padding) = choices.into_iter().find(is_right).unwrap_or_else(|| (keys(true, true), 1));
         let mut x = area.x;
         for (label, letter, action) in keys {
             let width = label.width() as u16 + 2 * padding;
@@ -261,8 +307,10 @@ impl Canvas<'_> {
             let y = if is_down && tall { area.y + 1 } else { area.y };
             self.text(x, y, width, " ".repeat(width.into()), style);
             let mut at = x + padding;
+            let mut is_marked = letter == ' ';
             for character in label.chars() {
-                let is_shortcut = character == letter && letter != ' ';
+                let is_shortcut = character == letter && !is_marked;
+                is_marked |= is_shortcut;
                 let style = if is_shortcut { style.underlined() } else { style };
                 at = self.text(at, y, 2, character.to_string(), style);
             }
@@ -274,22 +322,21 @@ impl Canvas<'_> {
             self.target(key, TargetKind::Button(action));
             x += width + 1;
         }
-        self.volume(Rect { x, width: area.right() - x, height: 1, ..area });
+        self.volume(Rect { x, width: area.right().saturating_sub(x), height: 1, ..area });
     }
 
     fn volume(&mut self, area: Rect) {
-        const STEPS: [&str; 10] = ["▁", "▂", "▂", "▃", "▄", "▄", "▅", "▆", "▇", "█"];
         let theme = self.theme;
         let volume = self.app.player.volume;
         let known = self.app.player.track.is_some();
         let number = if known { format!("{volume:>4}") } else { "  --".into() };
-        let width = 4 + STEPS.len() as u16 + 4;
+        let width = volume_width();
         if width > area.width {
             return;
         }
         // The number glows for a moment after a change.
         let calm = self.app.motion.share(self.app.motion.volume_changed, std::time::Duration::from_millis(700));
-        let x = self.text(area.right() - width, area.y, 4, "VOL ", self.style(theme.muted));
+        let x = self.text(area.right() - width, area.y, width, say::deck::volume(), self.style(theme.muted)) + 1;
         let meter = Rect { x, width: STEPS.len() as u16, ..area };
         for (at, step) in STEPS.into_iter().enumerate() {
             let is_lit = known && usize::from(volume) > at * 10;

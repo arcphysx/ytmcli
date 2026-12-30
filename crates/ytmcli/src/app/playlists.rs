@@ -1,7 +1,7 @@
 //! How the user changes their playlists and likes in the full-screen player.
 
 use super::{Action, App, List, Movable, Overlay, Purpose, Tab};
-use crate::input::Input;
+use crate::{input::Input, language::say};
 use ytmcli_protocol::{Change, Choice, Command, Playlist, Reply, Session, Track, Visibility, clean_text};
 
 /// The playlist with everything that the user likes.
@@ -49,7 +49,7 @@ pub struct Undo {
 
 impl Wish {
     pub fn label(&self) -> Option<&'static str> {
-        (!matches!(self.change, Change::Like { .. } | Change::Move { .. })).then_some("Saving")
+        (!matches!(self.change, Change::Like { .. } | Change::Move { .. })).then(say::busy::saving)
     }
 }
 
@@ -61,7 +61,7 @@ impl App {
     /// Nothing here works without an account.
     fn needs_account(&mut self) -> bool {
         if !self.is_signed_in() {
-            self.warn("Playlists and likes need an account. Press i to sign in.");
+            self.warn(say::news::needs_account());
         }
         !self.is_signed_in()
     }
@@ -114,10 +114,10 @@ impl App {
             Action::MoveSong(by) => self.move_song(by),
             Action::PutBack => match self.undo.take() {
                 Some(Undo { change, arrival }) => {
-                    let news = format!("\"{}\" is back.", arrival.song.title);
+                    let news = say::news::is_back(&arrival.song.title);
                     self.wish_for(Wish { change, news, arrival: Some(arrival), undo: None });
                 }
-                None => self.warn("There is nothing to put back."),
+                None => self.warn(say::news::nothing_to_put_back()),
             },
             _ => {}
         }
@@ -126,17 +126,16 @@ impl App {
     // ---- Songs ----
 
     fn like(&mut self, playing: bool) {
-        let Some(song) = self.song_at_hand(playing) else { return self.warn("Choose a song first.") };
+        let Some(song) = self.song_at_hand(playing) else { return self.warn(say::news::choose_song()) };
         let on = song.liked != Some(true);
-        let news = if on { "is in your Liked Music now." } else { "is no longer in your Liked Music." };
-        let news = format!("\"{}\" {news}", song.title);
+        let news = if on { say::news::liked(&song.title) } else { say::news::unliked(&song.title) };
         let change = Change::Like { song: song.id.clone(), on };
         let arrival = on.then(|| Arrival { playlist: LIKED.into(), song, at: 0 });
         self.wish_for(Wish { change, news, arrival, undo: None });
     }
 
     fn ask_where(&mut self, playing: bool) {
-        let Some(song) = self.song_at_hand(playing) else { return self.warn("Choose a song first.") };
+        let Some(song) = self.song_at_hand(playing) else { return self.warn(say::news::choose_song()) };
         self.send(Command::Choices(song.id.clone()), Purpose::Choices);
         self.desk = Desk { song: Some(song), ..Desk::default() };
         self.editing = false;
@@ -148,9 +147,9 @@ impl App {
         let (Choice { playlist, has_song }, Some(song)) = (choice.clone(), self.desk.song.clone()) else { return };
         self.overlay = None;
         if has_song {
-            return self.warn(format!("\"{}\" is already in {}.", song.title, playlist.title));
+            return self.warn(say::news::already_in(&song.title, &playlist.title));
         }
-        let news = format!("\"{}\" is in {} now.", song.title, playlist.title);
+        let news = say::news::added(&song.title, &playlist.title);
         let change = Change::Add { playlist: playlist.id.clone(), song: song.id.clone() };
         let arrival = Some(Arrival { playlist: playlist.id, song, at: usize::MAX });
         self.wish_for(Wish { change, news, arrival, undo: None });
@@ -163,12 +162,12 @@ impl App {
         let Some(open) = &mut self.open else { return };
         let Some(song) = open.tracks.selection().cloned() else { return };
         let (playlist, id) = (open.id.clone(), song.id.clone());
-        let news = format!("\"{}\" is out of {}. Press z to put it back.", song.title, open.title);
+        let news = say::news::taken_out(&song.title, &open.title);
         let (change, undo) = match () {
             _ if playlist == LIKED => {
                 (Change::Like { song: id.clone(), on: false }, Change::Like { song: id, on: true })
             }
-            _ if song.entry.is_empty() => return self.warn("This playlist belongs to someone else."),
+            _ if song.entry.is_empty() => return self.warn(say::news::not_yours()),
             _ => {
                 let before = open.tracks.items.get(open.tracks.selected + 1).map(|next| next.entry.clone());
                 let undo = Change::PutBack { playlist: playlist.clone(), song: id.clone(), before };
@@ -184,11 +183,11 @@ impl App {
     fn move_song(&mut self, by: isize) {
         let height = self.list_height;
         let Some(open) = self.open.as_mut().filter(|_| self.tab == Tab::Playlists) else {
-            return self.warn("Open one of your playlists first, then move its songs.");
+            return self.warn(say::news::open_first());
         };
         let Some(song) = open.tracks.selection() else { return };
         if song.entry.is_empty() || open.visibility.is_none() {
-            return self.warn("The songs of this playlist can't be moved.");
+            return self.warn(say::news::cannot_move());
         }
         let (entry, from) = (song.entry.clone(), open.tracks.selected);
         let to = from.checked_add_signed(by).filter(|to| *to < open.tracks.items.len());
@@ -226,7 +225,7 @@ impl App {
     /// selected, YouTube Music has to say first whose it is.
     fn look_at(&mut self, overlay: Overlay) {
         if self.tab != Tab::Playlists {
-            return self.warn("Choose one of your playlists first. Press 3 to see them.");
+            return self.warn(say::news::choose_playlist());
         }
         self.desk = Desk::default();
         if let Some(open) = &self.open {
@@ -242,10 +241,10 @@ impl App {
     fn show_playlist_dialog(&mut self, overlay: Overlay) {
         let Desk { playlist, visibility, .. } = &self.desk;
         if FIXED.contains(&playlist.id.as_str()) {
-            return self.warn("YouTube Music keeps this playlist itself. You can only change its songs.");
+            return self.warn(say::news::fixed_playlist());
         }
         if visibility.is_none() && overlay == Overlay::Playlist {
-            return self.warn(format!("{} belongs to someone else, so you can't change it.", playlist.title));
+            return self.warn(say::news::cannot_change(&playlist.title));
         }
         let now = visibility.unwrap_or_default() as usize;
         match overlay {
@@ -268,8 +267,8 @@ impl App {
         let Desk { playlist: Playlist { id, title, .. }, visibility, .. } = &self.desk;
         let (playlist, title) = (id.clone(), title.clone());
         match visibility {
-            Some(_) => self.wish(Change::Delete { playlist }, format!("{title} is deleted.")),
-            None => self.wish(Change::Leave { playlist }, format!("{title} is out of your library.")),
+            Some(_) => self.wish(Change::Delete { playlist }, say::news::deleted(title)),
+            None => self.wish(Change::Leave { playlist }, say::news::left(title)),
         }
     }
 
@@ -282,12 +281,12 @@ impl App {
         }
         self.overlay = None;
         if !id.is_empty() {
-            return self
-                .wish(Change::Rename { playlist: id, title: title.clone() }, format!("It is called {title} now."));
+            let news = say::news::renamed(&title);
+            return self.wish(Change::Rename { playlist: id, title }, news);
         }
         let news = match &song {
-            Some(song) => format!("\"{}\" is the first song of {title}.", song.title),
-            None => format!("{title} is ready for its first song."),
+            Some(song) => say::news::created_with(&song.title, &title),
+            None => say::news::created(&title),
         };
         self.wish(Change::Create { title, song: song.map(|song| song.id) }, news);
     }
@@ -299,9 +298,9 @@ impl App {
         }
         let Playlist { id, title, .. } = &self.desk.playlist;
         let news = match visibility {
-            Visibility::Private => format!("Only you can see {title} now."),
-            Visibility::Unlisted => format!("Everyone who has the link can see {title} now."),
-            Visibility::Public => format!("Everyone can see {title} now."),
+            Visibility::Private => say::news::shown_to_nobody(title),
+            Visibility::Unlisted => say::news::shown_to_link(title),
+            Visibility::Public => say::news::shown_to_everyone(title),
         };
         self.wish(Change::ShowTo { playlist: id.clone(), visibility }, news);
     }
@@ -345,7 +344,11 @@ impl App {
             Change::Move { .. } => self.save_moves(),
             Change::Create { title, song } => {
                 if let (Reply::Created(id), Some(list)) = (reply, &mut self.playlists) {
-                    let detail = if song.is_some() { "1 song" } else { "No songs yet" }.into();
+                    let detail = match song {
+                        Some(_) => say::playlists::one_song(),
+                        None => say::playlists::no_songs(),
+                    }
+                    .into();
                     list.items.insert(0, Playlist { id, title, detail });
                     list.jump(0, self.list_height);
                 }

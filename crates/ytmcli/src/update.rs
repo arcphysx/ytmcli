@@ -11,7 +11,7 @@
 //! `install.sh` creates the same folders. On Windows, `install.ps1` puts them into
 //! `%LOCALAPPDATA%\Programs\ytmcli`, and `current` itself is on the PATH.
 
-use crate::web;
+use crate::{language::say, web};
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::{
     digest,
@@ -51,7 +51,7 @@ impl FromStr for Version {
         let is_plain = text.chars().all(|c| c.is_ascii_digit() || c == '.');
         let parts: Option<Vec<u32>> = text.split('.').map(|part| part.parse().ok()).collect();
         let parts = parts.filter(|_| is_plain).and_then(|parts| parts.try_into().ok());
-        parts.map(Self).context("the release has an unknown version")
+        parts.map(Self).context(say::errors::odd_version())
     }
 }
 
@@ -76,9 +76,9 @@ fn text(file: &str) -> Result<String> {
 fn get(file: &str, limit: Duration) -> Result<ureq::http::Response<ureq::Body>> {
     let server = web::server("YTMCLI_RELEASES", RELEASES);
     match web::agent(limit, &server).get(format!("{server}/{file}")).call() {
-        Err(ureq::Error::StatusCode(404)) if file.starts_with("latest/") => bail!("no release was found"),
-        Err(ureq::Error::StatusCode(404)) => bail!("{file} is missing"),
-        answer => answer.context("the releases can't be reached"),
+        Err(ureq::Error::StatusCode(404)) if file.starts_with("latest/") => bail!(say::errors::no_release()),
+        Err(ureq::Error::StatusCode(404)) => bail!(say::errors::file_missing(file)),
+        answer => answer.context(say::errors::releases_offline()),
     }
 }
 
@@ -121,7 +121,7 @@ impl Installation {
     /// of a running engine, whose files have to stay. Reports the progress in percent.
     pub fn install(&self, version: Version, in_use: &str, progress: impl FnMut(u8)) -> Result<()> {
         let lock = File::create(self.folder.join(".lock"))?;
-        ensure!(lock.try_lock().is_ok(), "another ytmcli is already installing it");
+        ensure!(lock.try_lock().is_ok(), say::errors::installing());
         let work = self.folder.join(".new");
         let target = self.folder.join(version.to_string());
         if !target.join(PROGRAM).exists() {
@@ -129,7 +129,7 @@ impl Installation {
             let result = self
                 .fetch(version, &work, progress)
                 .and_then(|new| Ok(move_folder(&new, &target)?))
-                .with_context(|| format!("version {version} can't be installed"));
+                .with_context(|| say::errors::not_installed(version));
             let _ = fs::remove_dir_all(&work);
             result?;
         }
@@ -161,8 +161,7 @@ impl Installation {
     fn fetch(&self, version: Version, work: &Path, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
         fs::create_dir_all(work)?;
         let sums = text(&format!("download/v{version}/SHA256SUMS"))?;
-        let signature =
-            text(&format!("download/v{version}/SHA256SUMS.sig")).context("its signature can't be checked")?;
+        let signature = text(&format!("download/v{version}/SHA256SUMS.sig")).context(say::errors::no_signature())?;
         check_signature(version, &sums, &signature, KEYS)?;
 
         let mut reported = 0;
@@ -174,9 +173,9 @@ impl Installation {
         };
         unpack(version, &format!("ytmcli-{}.tar.xz", platform()), &sums, work, report)?;
         let new = work.join("ytmcli");
-        let answer = Command::new(new.join(PROGRAM)).arg("-V").output().context("it does not run on this computer")?;
+        let answer = Command::new(new.join(PROGRAM)).arg("-V").output().context(say::errors::does_not_run())?;
         let expected = format!("ytmcli {version}");
-        ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, "it does not run on this computer");
+        ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, say::errors::does_not_run());
         Ok(new)
     }
 
@@ -216,7 +215,7 @@ fn move_folder(old: &Path, new: &Path) -> io::Result<()> {
 
 /// Downloads a file, and unpacks it if it is the one that the author has signed.
 fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: impl FnMut(u8)) -> Result<()> {
-    let expected = checksum(sums, name).with_context(|| format!("it is not available as {name}"))?;
+    let expected = checksum(sums, name).with_context(|| say::errors::not_for_computer(name))?;
     let mut answer = get(&format!("download/v{version}/{name}"), Duration::from_secs(60 * 60))?;
     let size = answer.body().content_length().unwrap_or(0).max(1);
     let mut source = answer.body_mut().with_config().limit(LARGEST_DOWNLOAD).reader();
@@ -228,7 +227,7 @@ fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: i
     loop {
         let length = match source.read(&mut part) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            length => length.context("the download broke off")?,
+            length => length.context(say::errors::broke_off())?,
         };
         if length == 0 {
             break;
@@ -239,11 +238,11 @@ fn unpack(version: Version, name: &str, sums: &str, work: &Path, mut progress: i
         progress((done * 100 / size).min(100) as u8);
     }
     drop(file);
-    ensure!(unhex(&expected).is_some_and(|expected| hash.finish().as_ref() == expected), "the download is damaged");
+    ensure!(unhex(&expected).is_some_and(|expected| hash.finish().as_ref() == expected), say::errors::damaged());
 
     let mut archive = tar::Archive::new(XzReader::new(BufReader::new(File::open(&path)?), false));
     archive.set_preserve_permissions(true);
-    archive.unpack(work).context("the download can't be unpacked")
+    archive.unpack(work).context(say::errors::not_unpacked())
 }
 
 /// Fails unless one of the keys has signed this list of hashes for this version.
@@ -253,7 +252,7 @@ fn check_signature(version: Version, sums: &str, signature: &str, keys: &str) ->
     let signature = unhex(signature.trim()).unwrap_or_default();
     let is_signed = |key| UnparsedPublicKey::new(&ED25519, key).verify(text.as_bytes(), &signature).is_ok();
     let keys = keys.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'));
-    ensure!(keys.filter_map(unhex).any(is_signed), "ytmcli's author has not signed it, so it could be a fake");
+    ensure!(keys.filter_map(unhex).any(is_signed), say::errors::not_signed());
     Ok(())
 }
 

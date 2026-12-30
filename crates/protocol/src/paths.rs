@@ -89,6 +89,11 @@ pub fn themes() -> io::Result<PathBuf> {
     Ok(home()?.join("themes"))
 }
 
+/// Languages that the user has added or corrected.
+pub fn languages() -> io::Result<PathBuf> {
+    Ok(home()?.join("languages"))
+}
+
 pub fn log() -> io::Result<PathBuf> {
     Ok(home()?.join("engine.log"))
 }

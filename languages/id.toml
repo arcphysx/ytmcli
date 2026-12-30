@@ -1,0 +1,670 @@
+# Everything that ytmcli says, in Indonesian. en.toml has the same in English.
+# README.md in this folder says how to make one.
+#
+# - Translate what is between the quotes. What is before the "=" stays as it is.
+# - Words in braces, such as {song}, are filled in later. Keep them, in any order.
+# - Commands (`ytm login`), single keys (press i) and names (YouTube Music) stay as they are.
+
+# How the people who speak the language call it, and how it is called in English.
+name = "Bahasa Indonesia"
+english = "Indonesian"
+# Who has translated or checked it, under names that everyone may see.
+translators = []
+
+# Keys on the keyboard, as they are written there.
+[keys]
+space = "spasi"
+enter = "enter"
+esc = "esc"
+
+# ---- The full-screen player ----
+
+# The line at the top. Short words show more of it in a small window.
+[tabs]
+search = "CARI"
+queue = "ANTREAN"
+playlists = "PLAYLIST"
+lyrics = "LIRIK"
+
+[header]
+settings = "SETELAN"
+help = "BANTUAN"
+# Buttons for a new version of ytmcli.
+update = "PERBARUI"
+restart = "MULAI ULANG"
+# A lamp for the account. The first one is for the start, like a radio that looks for a station.
+loading = "MENCARI SINYAL"
+guest = "TAMU"
+signed_in = "SUDAH MASUK"
+premium = "PREMIUM"
+offline = "OFFLINE"
+window_open = "LIHAT JENDELA LOGIN"
+# Buttons beside it.
+sign_in = "MASUK"
+sign_out = "KELUAR"
+show_window = "LIHAT"
+
+# The animation at the start, which looks like an old video tape.
+[opening]
+play = "PUTAR"
+tagline = "YOUTUBE MUSIC DI TERMINALMU"
+ready = "SIAP"
+skip = "tekan tombol apa saja untuk lewati"
+
+# The deck with the cassette, which looks like a stereo from the eighties.
+[deck]
+name = "STEREO {player}"
+# The four players.
+cassette = "PEMUTAR KASET"
+record = "PIRINGAN HITAM"
+disc = "PEMUTAR CD"
+decks = "MEJA DJ"
+# Stands before the name of ytmcli's author.
+by = "oleh"
+# A button that shows the cover of the album.
+cover = "SAMPUL"
+# Lamps.
+stopped = "BERHENTI"
+playing = "DIPUTAR"
+paused = "DIJEDA"
+shuffle = "ACAK"
+repeat = "ULANGI"
+repeat_all = "ULANGI SEMUA"
+repeat_one = "ULANGI SATU"
+# Keys.
+back = "MUNDUR"
+play = "PUTAR"
+pause = "JEDA"
+next = "LANJUT"
+# The same as shuffle and repeat, for small windows.
+shuffle_short = "ACAK"
+repeat_short = "ULANG"
+volume = "VOL"
+loading = "Memuat…"
+# While there is no song.
+empty = "Belum ada kaset"
+empty_hint = "Tekan / lalu cari lagu"
+# Inside of the empty cassette deck.
+insert = "MASUKKAN MUSIK"
+# Below the two records of the DJ board: what the record there is doing.
+on_air = "TAYANG"
+on_pause = "JEDA"
+no_record = "KOSONG"
+leaving = "KELUAR"
+coming = "LANJUT"
+
+[lists]
+up_next = "BERIKUTNYA"
+your_playlists = "PLAYLIST KAMU"
+themes = "TEMA"
+languages = "BAHASA"
+search_empty = "Tekan / untuk mencari"
+welcome = "Cari lagu atau artis di YouTube Music."
+# Stands before the name of ytmcli's author.
+made_by = "dibuat oleh"
+queue_empty = "Antrean masih kosong. Lagu muncul di sini setelah ada yang diputar."
+playlists_loading = "Memuat playlist kamu…"
+playlists_window = "Masuk lewat jendela yang satunya untuk melanjutkan."
+playlists_guest = "Masuk dengan Google untuk melihat playlist kamu."
+playlists_offline = "Menunggu YouTube Music."
+no_playlists = "Kamu belum punya playlist."
+new_playlist = "PLAYLIST BARU"
+playlist_empty = "Belum ada lagu. Pilih lagu di tempat lain, lalu tekan a untuk menambahkannya."
+nothing = "Tidak ada apa-apa di sini."
+# For themes and languages: who made them, and a mark for those that the user has made.
+author = "oleh {author}"
+yours = "milikmu"
+# Stands behind a language that a computer has translated.
+unchecked = "belum diperiksa siapa pun"
+theme_hint = "Buat tema sendiri: {command}"
+language_hint = "Perbaiki atau tambah bahasa: {command}"
+# The first entry in the list of languages.
+automatic = "Otomatis"
+automatic_about = "bahasa komputer ini"
+too_small = "Tolong perbesar sedikit jendela ini."
+
+# What the keys do, in the line at the bottom. As short as possible.
+[footer]
+play = "putar"
+pause = "jeda"
+next = "lanjut"
+help = "bantuan"
+leave = "tutup, musik jalan"
+quit = "stop & keluar"
+search = "cari"
+add = "ke playlist"
+open = "buka"
+play_all = "putar semua"
+new = "baru"
+change = "ubah"
+delete = "hapus"
+take_out = "keluarkan"
+move_song = "pindah"
+back = "kembali"
+done = "selesai"
+cancel = "batal"
+keep_theme = "pakai tema ini"
+keep_language = "pakai bahasa ini"
+sing = "nyanyi dari sini"
+follow = "ikuti"
+
+# What the user is waiting for.
+[busy]
+searching = "Mencari…"
+playlists = "Memuat playlist kamu…"
+opening = "Membuka playlist…"
+starting = "Memulai musik…"
+saving = "Menyimpan…"
+
+# The list of all keys.
+[help]
+play = "putar atau jeda"
+skip = "lagu berikutnya, sebelumnya"
+seek = "mundur, maju 10 detik"
+volume = "volume"
+shuffle = "acak, ulangi"
+search = "cari"
+choose = "pilih dan putar"
+play_all = "putar seluruh playlist"
+follow = "lirik: ikuti musik"
+like = "suka, tambah ke playlist"
+like_playing = "sama, untuk lagu yang diputar"
+playlists = "playlist baru, ubah playlist"
+take_out = "keluarkan, kembalikan, pindah"
+tabs = "dari cari sampai lirik"
+sign_in = "masuk, keluar"
+settings = "setelan"
+player = "ganti pemutar di atas"
+cover = "sampul album"
+looks = "tema, bahasa"
+update = "perbarui ytmcli"
+browser = "YouTube Music di browser"
+leave = "tutup, musik tetap jalan"
+quit = "hentikan musik dan keluar"
+function_keys = "tab, juga saat mengetik"
+music_keys = "mundur, putar, lanjut"
+note = "Tombol media dan mouse juga bisa dipakai."
+unofficial = "Tidak berafiliasi dengan YouTube."
+
+[dialogs]
+cancel = "BATAL"
+close = "TUTUP"
+
+[sign_out]
+question = "Keluar dari akun Google kamu?"
+about = "ytmcli akan melupakannya dan musik berhenti."
+
+# Where a Mac keeps the sign-in.
+[keychain]
+title = "LOGIN KAMU"
+question = "Di mana ytmcli sebaiknya menyimpan login Google kamu?"
+folder = "Folder pribadi"
+folder_about = "Tidak pernah meminta kata sandi. Akun lain di Mac ini tidak bisa membacanya, tetapi program yang kamu jalankan bisa."
+keychain = "Keychain macOS"
+keychain_about = "Juga melindungi salinan file, misalnya cadangan. macOS meminta kata sandi kamu setiap kali ada pembaruan."
+recommended = "DISARANKAN"
+stops_and_opens = "Ini menghentikan musik dan membuka jendela login."
+stops = "Ini menghentikan musik dan mengosongkan antrean."
+enter_opens = "enter membuka jendela login, esc batal"
+enter_keeps = "enter membiarkannya seperti ini, esc batal"
+
+[settings]
+on = "NYALA"
+off = "MATI"
+player = "Pemutar"
+player_about = "Alat yang memutar musik di kiri atas. Klik namanya juga bisa menggantinya."
+theme = "Tema"
+theme_about = "Warna semuanya. Kamu juga bisa membuat sendiri: {command}"
+language = "Bahasa"
+language_about = "Bahasa yang dipakai ytmcli. Kamu juga bisa memperbaiki atau menambah bahasa: {command}"
+automatic = "OTOMATIS"
+sharp_covers = "Sampul tajam"
+sharp_covers_about = "Menampilkan album sebagai gambar asli, karena terminal kamu bisa. {off} menggambarnya dengan karakter."
+updates = "Versi baru"
+updates_ask = "TANYA DULU"
+updates_automatic = "OTOMATIS"
+updates_about = "{ask} menampilkan pertanyaan, {automatic} memasangnya di latar belakang, {off} tidak pernah mencarinya."
+updates_impossible = "Salinan ini dibuat dari kode sumbernya dan tidak bisa mengganti dirinya. Ini untuk salinan yang dipasang."
+opening = "Animasi pembuka"
+opening_about = "Diputar saat ytmcli dimulai. Tombol apa saja melewatinya."
+sign_in = "Login Google"
+sign_in_about = "Tempat ytmcli menyimpan login Google kamu di Mac ini. Setelah diubah, kamu masuk sekali lagi."
+keys = "enter mengubah, esc menutup"
+
+[update]
+unpacking = "Membongkar versi {version}…"
+downloading = "Mengunduh versi {version}…"
+restarts = "ytmcli mulai ulang sendiri setelah selesai."
+hide = "SEMBUNYIKAN"
+news = "Versi {version} sudah ada!"
+about = "Versi kamu {version}. Semuanya terpasang sendiri."
+now = "PERBARUI SEKARANG"
+later = "NANTI"
+always = "Pasang versi baru secara otomatis"
+
+# The dialogs about playlists.
+[playlists]
+add_title = "TAMBAH KE PLAYLIST"
+looking = "Mencari playlist kamu…"
+in_there = "sudah ada"
+only_you = "Hanya kamu yang bisa melihatnya. Bisa diubah nanti."
+first_song = '"{song}" akan jadi lagu pertamanya.'
+until_now = "Nama sekarang: {name}"
+create = "BUAT"
+rename = "GANTI NAMA"
+name = "Nama"
+change_title = "UBAH PLAYLIST"
+who = "Siapa yang bisa melihat {playlist}?"
+nobody = "Hanya kamu"
+link = "Semua orang yang punya tautannya"
+everyone = "Semua orang"
+now = "SEKARANG"
+delete = "HAPUS"
+delete_question = "Hapus {playlist}?"
+delete_about = "Ini tidak bisa dibatalkan. Lagu-lagunya sendiri tetap ada."
+leave = "KELUARKAN"
+leave_question = "Keluarkan {playlist} dari koleksi kamu?"
+leave_about = "Ini milik orang lain dan tetap ada di YouTube Music."
+# How many songs a new playlist has.
+one_song = "1 lagu"
+no_songs = "Belum ada lagu"
+
+# The karaoke stage.
+[lyrics]
+title = "NYANYI BARENG"
+nothing_plays = "Putar lagu untuk ikut bernyanyi."
+waiting = "Menunggu lagunya…"
+looking = "Mencari liriknya…"
+try_again = "Tekan 4 untuk mencoba lagi."
+none = "Tidak ada lirik untuk lagu ini."
+none_about = "LRCLIB maupun YouTube Music tidak punya liriknya."
+no_timing = "Lagu ini tidak punya data waktu, jadi liriknya tidak mengikuti musik."
+no_timing_because = "{reason}, jadi liriknya tidak mengikuti musik. Tekan 4 untuk mencoba lagi."
+scroll = "Gulir dengan ↑ ↓ atau mouse."
+source = "Sumber: {name}"
+
+# News in the line at the bottom. They disappear after a few seconds.
+[news]
+macos_asks = 'macOS mungkin sedang meminta kata sandi kamu. Pilih "Always Allow" untuk melanjutkan.'
+no_browser_inside = "ytmcli sekarang bekerja tanpa browser. Tekan i untuk masuk sekali lagi."
+signed_out = "Kamu sudah keluar."
+nobody_signed_in = "Belum ada yang masuk. Tekan i untuk mencoba lagi, atau lihat cara lain dengan `ytm login --help`."
+window_open = "Masuk lewat jendela yang baru. Jendela itu menutup sendiri dalam setengah menit."
+installed = "Versi {version} sudah terpasang. Tekan u untuk memulai ulang, atau lanjut mendengarkan saja."
+update_failed = "Pembaruan gagal: {reason}"
+not_saved = "Setelan kamu tidak bisa disimpan: {reason}"
+no_browser = "Tidak ada browser yang terbuka. Alamatnya {address}"
+newest = "Kamu sudah punya versi terbaru."
+no_volume = "Putar sesuatu dulu, baru atur volumenya."
+already_signed_in = "Kamu sudah masuk. Tekan o untuk keluar."
+new_place = "Menyiapkan tempat baru untuk login kamu…"
+not_signed_in = "Kamu belum masuk. Tekan i untuk masuk."
+signing_out = "Sedang keluar…"
+opening = "Membuka {address} di browser kamu…"
+player_too_large = "Terlihat di jendela yang lebih besar: {player}"
+no_cover = "Tidak ada sampul tanpa lagu. Tekan / untuk mencari lagu."
+cover_too_large = "Sampulnya butuh jendela yang lebih besar."
+theme_kept = "Tema sekarang: {theme}."
+language_kept = "ytmcli sekarang memakai {language}."
+later = "Baiklah. Tekan u kapan saja kamu mau memperbarui."
+no_theme = "{file} bukan tema. {problem}"
+no_language = "{file} bukan bahasa. {problem}"
+built_from_source = "Salinan ini dibuat dari kode sumbernya, jadi tidak bisa memperbarui diri."
+looking_for_update = "Mencari versi baru…"
+nothing_to_play = "Belum ada yang bisa diputar. Tekan / untuk mencari."
+needs_account = "Playlist dan suka butuh akun. Tekan i untuk masuk."
+choose_song = "Pilih lagu dulu."
+liked = '"{song}" sekarang ada di Liked Music kamu.'
+unliked = '"{song}" tidak ada lagi di Liked Music kamu.'
+is_back = '"{song}" sudah kembali.'
+nothing_to_put_back = "Tidak ada yang bisa dikembalikan."
+already_in = '"{song}" sudah ada di {playlist}.'
+added = '"{song}" sekarang ada di {playlist}.'
+taken_out = '"{song}" dikeluarkan dari {playlist}. Tekan z untuk mengembalikannya.'
+not_yours = "Playlist ini milik orang lain."
+open_first = "Buka dulu salah satu playlist kamu, lalu pindahkan lagunya."
+cannot_move = "Lagu di playlist ini tidak bisa dipindahkan."
+choose_playlist = "Pilih dulu salah satu playlist kamu. Tekan 3 untuk melihatnya."
+fixed_playlist = "YouTube Music mengurus playlist ini sendiri. Kamu hanya bisa mengubah lagunya."
+cannot_change = "{playlist} milik orang lain, jadi kamu tidak bisa mengubahnya."
+deleted = "{playlist} sudah dihapus."
+left = "{playlist} sudah keluar dari koleksi kamu."
+renamed = "Namanya sekarang {name}."
+created_with = '"{song}" jadi lagu pertama di {playlist}.'
+created = "{playlist} siap untuk lagu pertamanya."
+shown_to_nobody = "Sekarang hanya kamu yang bisa melihat {playlist}."
+shown_to_link = "Sekarang semua orang yang punya tautannya bisa melihat {playlist}."
+shown_to_everyone = "Sekarang semua orang bisa melihat {playlist}."
+
+# ---- The commands ----
+
+# What `ytm --help` and the tab key say about each command.
+[usage]
+about = "YouTube Music di terminal kamu"
+about_more = "Tanpa perintah, ini membuka pemutar layar penuh. Perintah-perintahnya mengendalikan musik yang sama dari terminal mana pun."
+credit = "Dibuat oleh Arcphysx. Tidak berafiliasi dengan YouTube atau Google."
+usage = "Pemakaian:"
+commands = "Perintah"
+arguments = "Argumen"
+options = "Opsi"
+help = "Tampilkan bantuan ini"
+help_command = "Tampilkan bantuan sebuah perintah"
+version = "Tampilkan versinya"
+play = "Putar lagu, atau lanjutkan setelah jeda"
+pause = "Jeda musik"
+toggle = "Jeda atau lanjutkan"
+next = "Putar lagu berikutnya"
+prev = "Putar lagu sebelumnya"
+seek = "Lompat ke waktu tertentu (90, 1:30) atau sekian detik (+10, -10)"
+volume = "Tampilkan volume atau ubah (40, +5, -5)"
+shuffle = "Acak antrean"
+repeat = "Ganti antara tidak diulang, ulangi semua, dan ulangi satu"
+search = "Tampilkan lagu yang cocok"
+queue = "Tampilkan antrean"
+lyrics = "Tampilkan lirik lagu yang diputar"
+like = "Sukai lagu yang sedang diputar"
+like_song = "Sukai lagu yang paling cocok dengan kata-kata ini"
+unlike = "Batalkan suka"
+unlike_song = "Batalkan suka untuk lagu yang paling cocok dengan kata-kata ini"
+add = "Tambahkan lagu yang sedang diputar ke salah satu playlist kamu"
+add_song = "Tambahkan lagu yang paling cocok dengan kata-kata ini"
+remove = "Keluarkan lagu yang sedang diputar dari salah satu playlist kamu"
+remove_song = "Keluarkan lagu dengan kata-kata ini di judul atau artisnya"
+playlists = "Tampilkan playlist kamu, atau ubah"
+playlists_show = "Tampilkan lagu di sebuah playlist"
+playlists_create = "Buat playlist baru yang hanya bisa kamu lihat"
+playlists_rename = 'Beri nama lain untuk playlist: rename "Road trip" "Trips"'
+playlists_share = 'Pilih siapa yang bisa melihat playlist: share "Road trip" link'
+playlists_with = "Hanya kamu, mereka yang punya tautannya, atau semua orang"
+playlists_delete = "Hapus playlist"
+playlist = "Putar salah satu playlist kamu berdasarkan nama"
+theme = "Pilih warna pemutar berdasarkan nama"
+themes = "Tampilkan tema, atau buat sendiri"
+themes_new = 'Mulai tema sendiri: new "My theme"'
+themes_author = "Pembuatnya, dengan nama yang boleh dilihat semua orang"
+themes_check = "Periksa apakah tema sudah lengkap dan mudah dibaca"
+themes_file = "Nama tema kamu, atau sebuah file"
+language = "Pilih bahasa berdasarkan nama, atau auto untuk bahasa komputer ini"
+languages = "Tampilkan bahasa, atau tambahkan"
+languages_new = "Mulai atau perbaiki terjemahan: new de"
+languages_code = "Kode bahasanya, misalnya de atau pt-BR"
+languages_check = "Periksa apakah terjemahan sudah lengkap dan benar"
+languages_file = "Kode bahasanya, atau sebuah file"
+status = "Tampilkan apa yang sedang diputar"
+status_json = "Tampilkan sebagai JSON, untuk skrip"
+login = "Masuk dengan Google, di browser kamu"
+login_paste = "Salin login dari browser mana pun"
+login_window = "Pakai jendela milik ytmcli, meskipun ada browser yang bisa dipakai"
+logout = "Keluar dan lupakan akun Google"
+window = "Buka YouTube Music sendiri di browser kamu"
+quit = "Hentikan musik dan pemutar di latar belakang"
+update = "Pasang versi terbaru ytmcli"
+completions = "Biarkan tombol tab melengkapi perintah-perintah ini di shell kamu"
+completions_shell = "Tampilkan aturan untuk shell ini tanpa memasangnya"
+uninstall = "Hapus ytmcli dari komputer ini"
+yes = "Jangan tanya dulu"
+
+# What the commands answer.
+[commands]
+starting = "Memulai YouTube Music…"
+no_browser_inside = "Versi ini bekerja tanpa browser. Kalau tadinya kamu sudah masuk, jalankan `ytm login` sekali lagi."
+liked = "{song} sekarang ada di Liked Music kamu."
+unliked = "{song} tidak ada lagi di Liked Music kamu."
+added = "{song} sekarang ada di {playlist}."
+taken_out = "{song} dikeluarkan dari {playlist}."
+seen_by_nobody = "hanya kamu yang bisa melihatnya"
+seen_by_link = "semua orang yang punya tautannya bisa melihatnya"
+seen_by_everyone = "semua orang bisa melihatnya"
+created = "{playlist} sudah siap. Hanya kamu yang bisa melihatnya."
+renamed = "{playlist} sekarang bernama {name}."
+shown_to_nobody = "Hanya kamu yang bisa melihat {playlist}."
+shown_to_link = "Semua orang yang punya tautannya bisa melihat {playlist}."
+shown_to_everyone = "Semua orang bisa melihat {playlist}."
+# Stands behind every question. The capital letter is what enter alone means. y works in every language.
+yes_or_no = "[y/T]"
+# Every answer that means yes, in small letters, with a space in between.
+yes = "y ya yes"
+delete_question = "Hapus {playlist}? Ini tidak bisa dibatalkan. Jumlah lagu di dalamnya: {count}."
+nothing_changed = "Tidak ada yang berubah."
+deleted = "{playlist} sudah dihapus."
+not_running = "ytmcli tidak sedang berjalan."
+nothing_plays = "Tidak ada yang diputar."
+playing = "Diputar: {song}"
+paused = "Dijeda: {song}"
+volume = "volume {volume}"
+repeat_all = "ulangi semua"
+repeat_one = "ulangi satu"
+loading = "YouTube Music sedang dimuat."
+guest = "Belum masuk."
+premium = "Sudah masuk, dengan YouTube Music Premium."
+signed_in = "Sudah masuk."
+window_open = "Jendela login sedang terbuka."
+offline = "YouTube Music tidak bisa dihubungi."
+how_to_paste = """
+Browser kamu sendiri bisa masuk untuk ytmcli:
+
+  1  Buka jendela samaran (private) dan masuk di https://music.youtube.com
+  2  Buka developer tools di sana, lalu tab Network. Filter dengan "browse"
+  3  Klik Explore. Lalu klik kanan baris yang baru dan pilih Copy > Copy as cURL
+     (di Windows: Copy as cURL (bash))
+  4  Tutup jendelanya tanpa keluar dari akun, karena kalau tidak, Google segera mengakhiri login ini
+
+Tempel di sini. Demi keamanan kamu, isinya tidak terlihat."""
+already_signed_in = "Kamu sudah masuk."
+now_signed_in = "Kamu berhasil masuk."
+window_opened = "Masuk lewat jendela yang terbuka. Paling lama setengah menit kemudian, jendela itu menutup sendiri."
+recommended = "(disarankan)"
+choose_place = "Pilih 1 atau 2"
+now_signed_out = "Kamu sudah keluar."
+not_signed_in = "Kamu belum masuk."
+newest = "Kamu sudah punya versi terbaru, {version}."
+installed = "ytmcli {version} sudah terpasang."
+engine_stopped = "Mesin pemutar sudah berhenti."
+keeps_playing = "Musik tetap jalan. `ytm` membuka layar ini lagi, `ytm quit` menghentikannya."
+
+# The commands about themes and languages.
+[own]
+themes_help = "`ytm theme <name>` memilih tema, `ytm themes new <name>` memulai tema sendiri."
+theme_kept = "Tema sekarang: {theme}. Pemutar menampilkannya saat dibuka lagi."
+theme_file = "Tema kamu ada di {file}"
+theme_steps = """
+1. Pilih: tekan t di pemutar, atau jalankan `ytm theme {id}`.
+2. Ubah warnanya di editor mana pun. Pemutar menampilkannya begitu kamu simpan.
+3. Periksa apakah semuanya mudah dibaca: `ytm themes check {id}`.
+4. Bagikan ke semua orang: {address}"""
+theme_in_order = "{theme} sudah beres. Bagikan ke semua orang: {address}"
+languages_help = "`ytm language <name>` memilih bahasa, `ytm language auto` memilih bahasa komputer ini."
+languages_help_new = "`ytm languages new <code>` memperbaiki bahasa atau menambah bahasa kamu."
+translated = "{percent}% diterjemahkan"
+language_kept = "ytmcli sekarang memakai {language}."
+language_file = "Terjemahan kamu ada di {file}"
+language_steps = """
+1. Pilih: tekan L di pemutar, atau jalankan `ytm language {id}`.
+2. Terjemahkan di editor mana pun. Pemutar menampilkannya begitu kamu simpan.
+3. Periksa apakah semuanya beres: `ytm languages check {id}`.
+4. Bagikan ke semua orang: {address}"""
+language_in_order = "{language} sudah beres. Bagikan ke semua orang: {address}"
+still_english = "Masih dalam bahasa Inggris: {texts}"
+
+[uninstall]
+nothing = "Tidak ada yang perlu dihapus."
+intro = "Ini menghapus ytmcli dari komputer ini:"
+stays = "Akun Google, playlist, dan musik kamu tetap seperti semula."
+own_files = "Yang kamu buat sendiri tetap ada di {folder}."
+question = "Hapus semua ini?"
+nothing_removed = "Tidak ada yang dihapus."
+done = "Kasetnya sudah keluar. ytmcli sudah tidak ada, dan terima kasih sudah mendengarkan!"
+from_source = "Salinan ini dibuat dari kode sumbernya. Salinan ini tetap ada di {folder}."
+also_holds = "{folder} tetap ada, karena juga berisi: {files}"
+# What each entry in the list of traces is.
+keychain = "melindungi login Google kamu"
+home = "setelan dan login Google kamu"
+cache = "hal-hal yang bisa diunduh lagi"
+leftovers = "sisa dari jendela login"
+tab_key = "baris untuk tombol tab"
+sandbox = "untuk sandbox jendela login (meminta kata sandi kamu)"
+search_path = "entri untuk menemukan ytm"
+command = "perintahnya"
+app = "aplikasinya"
+temporary_files = "file sementara"
+in_keychain = '"{name}" di keychain macOS'
+
+# `ytm completions`, which lets the tab key complete the commands.
+[shell]
+power_line = "Taruh baris ini di file awal PowerShell, dan tombol tab melengkapi perintah ytm:"
+power_file = "`notepad $PROFILE` membuka file itu. PowerShell hanya membacanya kalau skrip diizinkan."
+already = "Tombol tab sudah melengkapi perintah ytm, berkat {file}."
+done = "Tombol tab sekarang melengkapi perintah ytm di setiap terminal baru. Ini diatur di {file}."
+this_terminal = "Untuk memakainya di terminal ini juga, jalankan: {command}"
+not_found = "Shell kamu belum menemukan `ytm`, karena salinan ini tidak dipasang. Buat tautannya:"
+
+# ---- What can go wrong ----
+
+# These follow "ytm: " or a colon, so they begin with a small letter and have no full stop.
+[errors]
+no_terminal = "pemutar butuh terminal. Lihat `ytm --help`"
+nothing_plays = "tidak ada yang diputar"
+nothing_plays_hint = "tidak ada yang diputar. Coba `ytm play <song>`"
+nothing_plays_song = "tidak ada yang diputar. Sebutkan lagu dengan --song"
+no_songs = "tidak ada lagu yang ditemukan"
+queue_empty = "antreannya kosong"
+no_playlist = 'kamu tidak punya playlist bernama "{name}"'
+several_playlists = '"{name}" cocok dengan beberapa playlist: {playlists}'
+same_playlists = 'kamu punya beberapa playlist bernama "{name}". Pilih salah satu di pemutar layar penuh'
+not_yours = "{playlist} bukan milikmu, jadi tidak bisa diubah"
+already_in = "{song} sudah ada di {playlist}"
+not_in = "{song} tidak ada di {playlist}"
+several_songs = '"{words}" cocok dengan beberapa lagu di {playlist}:'
+nobody_here = "tidak ada orang yang bisa mengonfirmasi ini. Tambahkan --yes untuk melanjutkan"
+seek_format = "pakai detik, m:ss, atau +10 dan -10 untuk melompat"
+volume_format = "pakai angka dari 0 sampai 100, atau +5 dan -5 untuk mengubahnya"
+not_signed_in = "kamu belum masuk. Jendelanya ditutup terlalu cepat, atau Google tidak setuju"
+offline = "YouTube Music tidak bisa dihubungi"
+neither = "itu bukan 1 dan bukan 2"
+choice_not_saved = "pilihan kamu tidak bisa disimpan"
+no_browser = "tidak ada browser yang terbuka. Alamatnya {address}"
+nothing_pasted = "tidak ada yang ditempel"
+built_from_source = "salinan ini dibuat dari kode sumbernya. Perbarui kodenya lalu buat lagi, atau pakai penginstal"
+# The engine is the program that plays in the background.
+odd_answer = "mesin memberi jawaban yang tidak terduga"
+unknown_message = "mesin mengirim sesuatu yang tidak dikenal: {reason}"
+no_answer = "YouTube Music tidak menjawab"
+no_answer_macos_asks = 'YouTube Music tidak menjawab. Kalau macOS meminta kata sandi kamu, pilih "Always Allow"'
+lost = "koneksi ke mesin terputus"
+engine_stopped = "mesin pemutar berhenti ({status})"
+engine_chosen = "Yang dipakai {program}, karena YTMCLI_ENGINE diatur"
+engine_late = "mesin pemutar tidak mulai tepat waktu"
+engine_gone = "mesinnya sudah berhenti"
+engine_stays = "mesin yang berjalan tidak mau berhenti"
+engine_missing = "mesin pemutar tidak ada. `cargo build` membuatnya"
+engine_start = "mesin pemutar di {program} tidak bisa dimulai"
+no_folder = "folder ytmcli tidak bisa dibuat"
+no_log = "log mesin tidak bisa ditulis"
+no_place = "tempat untuk login kamu tidak bisa disiapkan"
+old_browser = "browser dari versi lama tidak bisa dihapus"
+keychain = "keychain menolak"
+# Updates.
+no_release = "tidak ada rilis yang ditemukan"
+file_missing = "{file} tidak ada"
+releases_offline = "rilisnya tidak bisa dihubungi"
+odd_version = "rilisnya punya versi yang tidak dikenal"
+installing = "ytmcli lain sedang memasangnya"
+not_installed = "versi {version} tidak bisa dipasang"
+no_signature = "tanda tangannya tidak bisa diperiksa"
+not_signed = "pembuat ytmcli tidak menandatanganinya, jadi bisa saja palsu"
+does_not_run = "tidak bisa berjalan di komputer ini"
+not_for_computer = "tidak tersedia sebagai {file}"
+broke_off = "unduhannya terputus"
+damaged = "unduhannya rusak"
+not_unpacked = "unduhannya tidak bisa dibongkar"
+# Lyrics.
+lrclib_offline = "LRCLIB tidak bisa dihubungi"
+lrclib_odd = "LRCLIB mengirim sesuatu yang tidak dikenal"
+# Uninstalling and the shell.
+updating = "ytmcli sedang diperbarui. Coba lagi setelah selesai"
+stop_first = "pemutarnya harus berhenti dulu"
+not_removed = "{name} tidak bisa dihapus"
+close_windows = "tutup dulu semua jendela lain yang menjalankan ytm"
+run_yourself = "jalankan ini sendiri: {command}"
+no_shell = "shell kamu bukan zsh, bash, atau fish, jadi ytm tidak bisa melengkapi perintah di dalamnya"
+not_read = "{file} tidak bisa dibaca"
+not_changed = "{file} tidak bisa diubah"
+# Themes and languages.
+no_theme = 'tidak ada tema bernama "{name}". Yang ada: {names}'
+no_theme_file = 'tidak ada file tema bernama "{name}"'
+no_language = 'tidak ada bahasa bernama "{name}". Yang ada: {names}'
+no_language_file = 'tidak ada file bahasa bernama "{name}"'
+no_code = '"{name}" bukan kode bahasa, seperti de atau pt-BR'
+no_letters = "namanya butuh huruf atau angka"
+exists = "{file} sudah ada"
+not_ready = "{name} belum siap"
+# Mistakes in a command.
+unknown_command = "tidak ada perintah bernama '{name}'"
+unknown_option = "'{name}' tidak dipakai di sini"
+missing = "ada yang kurang: {names}"
+wrong_value = "'{value}' tidak cocok untuk {name}"
+wrong_value_because = "'{value}' tidak cocok untuk {name}: {reason}"
+conflict = "{name} tidak bisa dipakai bersama {others}"
+similar = "Maksud kamu '{name}'?"
+possible = "Pilihannya: {values}"
+more_help = "`{command}` menjelaskan lebih lanjut."
+
+# What `ytm themes check` finds.
+[theme]
+low_contrast = "{front} sulit dilihat di atas {back}: kontrasnya {contrast}, padahal butuh {needed}"
+no_color = '"{text}" bukan warna seperti "#ff5cab"'
+name_length = "namanya butuh 1 sampai {longest} karakter"
+line = "baris {line}: {problem}"
+file_name = "filenya harus bernama {file}, sama seperti temanya"
+no_author = "pembuatnya belum punya nama. Nama apa saja yang boleh dilihat semua orang bisa dipakai"
+sky_top = "bagian atas langit"
+sky_horizon = "cakrawala langit"
+
+# What `ytm languages check` finds.
+[language]
+unknown = "{text}: ytmcli tidak punya teks seperti itu"
+no_text = "{text}: ini harus berupa teks dalam tanda kutip"
+lacks = "{text}: {placeholder} tidak ada"
+invents = "{text}: {placeholder} tidak berarti apa-apa di sini"
+unprintable = "{text}: ada karakter yang tidak bisa ditampilkan"
+one_line = "{text}: ini harus satu baris"
+too_long = "{text}: ini {columns} kolom, padahal yang muat {limit}"
+no_name = "bahasanya butuh nama"
+file_name = "filenya harus bernama seperti kode bahasanya, misalnya de.toml atau pt-BR.toml"
+nobody = "belum ada yang disebut sebagai penerjemahnya. Nama apa saja yang boleh dilihat semua orang bisa dipakai"
+
+# What the engine and YouTube Music say. ytmcli finds these by their English text,
+# so what is in quotes here has to be the same as in crates/engine.
+[engine]
+offline = "YouTube Music tidak bisa dihubungi. Periksa koneksi kamu."
+refused = "YouTube Music menolak ini (kesalahan {code})"
+odd_answer = "YouTube Music memberi jawaban yang tidak dimengerti ytmcli"
+not_let_in = "YouTube Music tidak mengizinkan ytmcli masuk"
+nothing_here = "YouTube Music tidak menampilkan apa-apa di sini"
+unknown_sign_in = "Google tidak mengenal login ini, atau sudah mengakhirinya. Masuk lagi"
+no_sign_in_pasted = "tidak ada login YouTube Music di dalamnya"
+no_songs = "tidak ada lagu yang ditemukan"
+nothing_plays = "tidak ada yang diputar"
+not_playable = "YouTube Music tidak memutar ini di sini: {reason}"
+no_format = "YouTube Music tidak punya format yang bisa diputar ytmcli untuk lagu ini"
+not_started = "YouTube Music tidak memulai ini. Mungkin perlu Premium atau login."
+last_song = "ini lagu terakhir di antrean"
+not_in_queue = "tidak ada lagu seperti itu di antrean"
+playlist_empty = "playlist ini kosong"
+playlists_guest = "masuk untuk melihat playlist kamu"
+changes_guest = "masuk dulu. Playlist dan suka butuh akun"
+no_lyrics = "YouTube Music tidak punya lirik untuk lagu ini"
+already_in = "lagu ini sudah ada di sana"
+not_done = "YouTube Music tidak melakukan ini"
+not_done_because = "YouTube Music tidak melakukan ini: {reason}"
+not_created = "YouTube Music tidak membuat playlist ini"
+no_name = "playlist butuh nama"
+bad_name = "YouTube Music tidak mengizinkan < atau > di dalam nama"
+long_name = "namanya terlalu panjang. YouTube Music mengizinkan {count} karakter"
+no_sound = "komputer ini tidak punya keluaran suara"
+sound_fails = "keluaran suaranya tidak berfungsi: {reason}"
+no_window = "tidak ada jendela login di sini. Pakai `ytm login --paste`"
+window_fails = "jendela login tidak bisa dibuka: {reason}"
+window_packages = "jendela login butuh WebKitGTK ({packages}). Atau pakai `ytm login --paste`"
+window_sandbox = "jendela login butuh sandbox yang diblokir sistem ini. Penginstal bisa mengizinkannya. Atau pakai `ytm login --paste`"
+window_closed = "jendela login tidak bisa dibuka di sini. Atau pakai `ytm login --paste`"

@@ -88,7 +88,7 @@ ytm uninstall
 It shows what it will remove and asks before it does: the app and its command,
 your settings, the sign-in with its keychain entry if there is one, and the lines for
 the tab key or the entry in your PATH. Your Google account and your playlists stay as
-they are, and so do themes that you have made yourself.
+they are, and so do themes and languages that you have made yourself.
 
 ## Benchmark
 
@@ -188,6 +188,7 @@ ytm add road trip      # put the current song into it
 ytm like               # like the current song
 ytm lyrics             # print the words of the current song
 ytm theme nord         # other colours
+ytm language español   # another language
 ytm status --json      # for scripts and status bars
 ytm quit               # stop the music and the background player
 ```
@@ -218,7 +219,7 @@ In the full-screen player, everything can be clicked, and `?` shows the keys:
 | `f` | lyrics: follow the music again |
 | `m` | cassette, record player, CD player, DJ board |
 | `C` | show the cover of the album, or the player again |
-| `t` | themes |
+| `t` `L` | themes, languages |
 | `i` `o` | sign in with Google, sign out |
 | `,` | settings |
 | `u` | update ytmcli |
@@ -261,6 +262,28 @@ ytm themes new "My theme"
 
 [themes/README.md](themes/README.md) says what the colours are for, and how your theme
 becomes part of ytmcli for everyone.
+
+### Languages
+
+ytmcli speaks **English, Español, Français, Bahasa Indonesia, Português (Brasil), Русский
+and 简体中文**, in the player, in its commands and in their help. It takes the language of
+your computer or terminal. `L` or `ytm language` choose another one, and
+`ytm language auto` goes back.
+
+A computer made the translations, and people who speak these languages have not checked
+them yet. Everybody can correct one or add another, because a language is one file with
+words:
+
+```sh
+ytm languages new de
+```
+
+[languages/README.md](languages/README.md) says how, and how it becomes part of ytmcli
+for everyone.
+
+The names of commands and what `ytm status --json` prints are the same in every language.
+Words that come from YouTube Music itself stay English. On a Russian keyboard, the keys of
+the player work without switching to English letters.
 
 ### Signing in
 
@@ -463,10 +486,12 @@ stop commits that contain secrets, or your computer's or your own name.
 | `crates/signin` | ytmcli's own window to sign in with Google |
 | `crates/protocol` | the messages between ytmcli and its background player |
 | `themes` | the colours. [Add yours!](themes/README.md) |
+| `languages` | everything that ytmcli says. [Correct or add one!](languages/README.md) |
 | `xtask` | builds, packages, signs and publishes everything, and shows the statistics |
 
-Your settings, your own themes and your Google session live in `~/Library/Application Support/ytmcli` on
-macOS, `~/.local/share/ytmcli` on Linux and `%LOCALAPPDATA%\ytmcli` on Windows.
+Your settings, your own themes and languages and your Google session live in
+`~/Library/Application Support/ytmcli` on macOS, `~/.local/share/ytmcli` on Linux and
+`%LOCALAPPDATA%\ytmcli` on Windows.
 
 ## License
 

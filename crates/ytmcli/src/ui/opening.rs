@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     app::{Action, TargetKind},
+    language::say,
     web,
 };
 use ratatui::{
@@ -14,12 +15,10 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
 };
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use ytmcli_protocol::Session;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const TAGLINE: &str = "YOUTUBE MUSIC IN YOUR TERMINAL";
-const HINT: &str = "any key skips";
 /// The letters of the logo, seven rows each.
 const LETTERS: [[&str; 7]; 6] = [
     ["##....##", "##....##", ".##..##.", "..####..", "...##...", "...##...", "...##..."],
@@ -358,19 +357,21 @@ impl Canvas<'_> {
         let from_right = |text: &str| (area.right() - 3).saturating_sub(text.width() as u16);
         let centered = |text: &str| area.x + area.width.saturating_sub(text.width() as u16) / 2;
         if time > 0.5 {
-            write(area.x + 3, area.y + 1, if blink { "PLAY ►" } else { "PLAY  " }, theme.text);
+            let play = format!("{} {}", say::opening::play(), if blink { "►" } else { " " });
+            write(area.x + 3, area.y + 1, &play, theme.text);
             let counter = format!("SP 0:00:{:02}", (time * 2.0) as u32);
             write(from_right(&counter), area.y + 1, &counter, theme.text);
         }
         // Typed letter by letter, with room between the letters if there is enough.
-        let spaced: String = TAGLINE.chars().flat_map(|letter| [letter, ' ']).collect();
-        let tagline = if spaced.width() + 8 <= usize::from(area.width) { spaced.trim_end() } else { TAGLINE };
+        let tagline = say::opening::tagline();
+        let spaced: String = tagline.chars().flat_map(|letter| [letter, ' ']).collect();
+        let tagline = if spaced.width() + 8 <= usize::from(area.width) { spaced.trim_end() } else { tagline };
         let typed = (progress(time, 1.25, 2.0) * tagline.chars().count() as f64).round() as usize;
         let row = (horizon + 2).max(below_logo + 1).min(area.height.saturating_sub(3));
         let shown: String = tagline.chars().take(typed).collect();
         write(centered(tagline), area.y + row, &shown, theme.text);
         let credit = (time > 1.7 && row + 2 < area.height - 1).then(|| {
-            let (name, version) = (format!("by {AUTHOR}"), format!("  ·  v{VERSION}"));
+            let (name, version) = (format!("{} {AUTHOR}", say::deck::by()), format!("  ·  v{VERSION}"));
             let (x, y, width) = (centered(&format!("{name}{version}")), area.y + row + 2, name.width() as u16);
             let place = Rect { x, y, width, height: 1 };
             write(x + width, y, &version, theme.detail);
@@ -379,17 +380,17 @@ impl Canvas<'_> {
         });
         if time > 0.9 {
             let (lamp, state) = match self.app.session {
-                Session::Loading => (if blink { theme.display } else { theme.line }, "TUNING IN"),
-                Session::Offline => (theme.warning, "OFFLINE"),
-                _ => (theme.good, "READY"),
+                Session::Loading => (if blink { theme.display } else { theme.line }, say::header::loading()),
+                Session::Offline => (theme.warning, say::header::offline()),
+                _ => (theme.good, say::opening::ready()),
             };
             let bottom = area.bottom() - 2;
             write(area.x + 3, bottom, "●", lamp);
             write(area.x + 5, bottom, state, theme.text);
-            write(from_right(HINT), bottom, HINT, theme.muted);
+            write(from_right(say::opening::skip()), bottom, say::opening::skip(), theme.muted);
         }
         if let Some(credit) = credit {
-            let name = Rect { x: credit.x + 3, width: credit.width - 3, ..credit };
+            let name = Rect { x: credit.right() - AUTHOR.len() as u16, width: AUTHOR.len() as u16, ..credit };
             screen.set_style(name, Style::new().underlined());
         }
         credit
@@ -403,8 +404,17 @@ fn write(screen: &mut Buffer, (x, y): (u16, u16), text: &str, (color_of_text, is
     }
     let back = pixels::calm(screen, Rect { x: x - 1, y, width: text.width() as u16 + 2, height: 1 }, strength, is_dark);
     let front = color(between(back, color_of_text, strength));
-    for (x, letter) in (x..).zip(text.chars()).filter(|(_, letter)| *letter != ' ') {
-        screen[(x, y)].set_char(letter).set_style(Style::new().fg(front).bold());
+    let mut x = x;
+    for letter in text.chars() {
+        let width = letter.width().unwrap_or_default() as u16;
+        if letter != ' ' && x + width <= screen.area.right() {
+            // A wide letter also covers the next cell.
+            for covered in x + 1..x + width {
+                screen[(covered, y)].set_char(' ');
+            }
+            screen[(x, y)].set_char(letter).set_style(Style::new().fg(front).bold());
+        }
+        x += width;
     }
 }
 

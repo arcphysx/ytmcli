@@ -1,7 +1,7 @@
 //! The list of themes. The selected one already colours everything around it.
 
 use super::{Canvas, Role, cell};
-use crate::theme::Theme;
+use crate::{language::say, theme::Theme};
 use ratatui::{layout::Rect, style::Style, text::Line};
 use std::rc::Rc;
 
@@ -13,10 +13,11 @@ impl Canvas<'_> {
         const AUTHOR: u16 = 22;
         const OWN: u16 = 8;
         let theme = self.theme;
-        let frame = self.panel(area, Line::styled(" THEMES ", self.style(theme.accent).bold()));
+        let frame =
+            self.panel(area, Line::styled(format!(" {} ", say::lists::themes()), self.style(theme.accent).bold()));
         let inner = Rect { x: frame.x + 1, width: frame.width - 2, ..frame };
         let entries: Vec<(Rc<Theme>, bool)> =
-            self.app.themes.entries.iter().map(|entry| (entry.theme.clone(), entry.file.is_some())).collect();
+            self.app.themes.entries.iter().map(|entry| (entry.item.clone(), entry.file.is_some())).collect();
         let has_hint = usize::from(inner.height) > entries.len() + 1;
         let list = Rect { height: inner.height - u16::from(has_hint), ..inner };
         self.rows(
@@ -31,8 +32,8 @@ impl Canvas<'_> {
                     (cell(&format!(" {}", entry.name), NAME), Role::Main),
                     (" ".repeat(COLORS.into()), Role::Quiet),
                     (cell(&entry.about, about), Role::Quiet),
-                    (cell(&format!("by {}", entry.author), rest - about), Role::Detail),
-                    (if *is_own { "  yours".into() } else { String::new() }, Role::Playing),
+                    (cell(&say::lists::author(&entry.author), rest - about), Role::Detail),
+                    (if *is_own { format!("  {}", say::lists::yours()) } else { String::new() }, Role::Playing),
                 ]
             },
         );
@@ -45,8 +46,8 @@ impl Canvas<'_> {
             }
         }
         if has_hint {
-            let hint = "Make your own: ytm themes new \"My theme\"";
-            self.centered(inner, inner.bottom() - 1, hint, self.style(theme.muted));
+            let hint = say::lists::theme_hint("ytm themes new \"My theme\"");
+            self.centered(inner, inner.bottom() - 1, &hint, self.style(theme.muted));
         }
     }
 }

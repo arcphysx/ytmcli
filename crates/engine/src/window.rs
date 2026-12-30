@@ -22,6 +22,7 @@ const PROGRAM: &str = "ytmcli-signin";
 /// How a program ends when the system lacks a library that it needs.
 const INCOMPLETE: i32 = 127;
 /// What the packages of WebKitGTK are called.
+const BLOCKED: &str = "the sign-in window needs a sandbox, which this system blocks. The installer can allow it. Or use `ytm login --paste`";
 const PACKAGES: &str = "libwebkitgtk-6.0-4 on Debian and Ubuntu, webkitgtk6.0 on Fedora, webkitgtk-6.0 on Arch";
 /// More than any browser sends.
 const LIMIT: u64 = 1 << 16;
@@ -97,12 +98,13 @@ fn open_own(engine: &Engine) -> Result<ChildStdin, String> {
     let mut output = BufReader::new(output.take(LIMIT));
     // It says so when the user can see it.
     if output.read_line(&mut String::new()).unwrap_or_default() == 0 {
-        let reason = match window.wait().ok().and_then(|status| status.code()) {
-            Some(INCOMPLETE) => format!("needs WebKitGTK ({PACKAGES})"),
-            Some(NO_SANDBOX) => "needs a sandbox, which this system blocks. The installer can allow it".into(),
-            _ => "does not open here".into(),
-        };
-        return Err(format!("the sign-in window {reason}. Or use `ytm login --paste`"));
+        return Err(match window.wait().ok().and_then(|status| status.code()) {
+            Some(INCOMPLETE) => {
+                format!("the sign-in window needs WebKitGTK ({PACKAGES}). Or use `ytm login --paste`")
+            }
+            Some(NO_SANDBOX) => BLOCKED.into(),
+            _ => "the sign-in window does not open here. Or use `ytm login --paste`".into(),
+        });
     }
     let engine = engine.clone();
     thread::spawn(move || {

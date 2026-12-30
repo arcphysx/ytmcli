@@ -1,5 +1,6 @@
 //! What the user chose, kept between sessions.
 
+use crate::language::say;
 use serde::{Deserialize, Serialize};
 use std::{fs, io};
 use ytmcli_protocol::paths;
@@ -13,6 +14,8 @@ pub struct Settings {
     pub shows_cover: bool,
     /// The file name of the theme. Empty for the usual one.
     pub theme: String,
+    /// The code of the language. Empty for the one of the computer.
+    pub language: String,
     /// Draws covers with characters, even if the terminal can show real pictures.
     pub coarse_covers: bool,
     pub updates: Updates,
@@ -26,17 +29,14 @@ pub struct Settings {
     pub ask_again_at: u64,
 }
 
-/// Where the sign-in can be kept on macOS: without the keychain and with it.
-pub const PLACES: [(&str, [&str; 2]); 2] = [
-    (
-        "Private folder",
-        ["Never asks for a password. Other accounts on this Mac", "can't read it, but programs that you run could."],
-    ),
-    (
-        "macOS keychain",
-        ["Also protects copied files, such as backups. macOS", "asks for your password after every update."],
-    ),
-];
+/// Where the sign-in can be kept on macOS, without the keychain and with it: the name
+/// of the place, and what there is to know about it.
+pub fn places() -> [(&'static str, &'static str); 2] {
+    [
+        (say::keychain::folder(), say::keychain::folder_about()),
+        (say::keychain::keychain(), say::keychain::keychain_about()),
+    ]
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,10 +62,10 @@ impl Machine {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Cassette => "CASSETTE DECK",
-            Self::Record => "RECORD PLAYER",
-            Self::Disc => "CD PLAYER",
-            Self::Decks => "DJ BOARD",
+            Self::Cassette => say::deck::cassette(),
+            Self::Record => say::deck::record(),
+            Self::Disc => say::deck::disc(),
+            Self::Decks => say::deck::decks(),
         }
     }
 }

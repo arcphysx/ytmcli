@@ -26,8 +26,10 @@ ratatui = "0.30"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
+# Which language this computer speaks.
+sys-locale = "0.3"
 tar = { version = "0.4", default-features = false }
-# For the files with themes.
+# For the files with themes and languages.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 unicode-width = "0.2"
 ureq = { version = "3.6", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] }
@@ -41,3 +43,7 @@ junction = "2"
 self-replace = "1"
 # The newest one that shares its parts with the libraries for sound.
 windows-registry = "0.6"
+
+# The build puts the texts of all languages into the program.
+[build-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }

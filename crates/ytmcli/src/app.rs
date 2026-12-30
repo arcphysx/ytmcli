@@ -8,11 +8,12 @@ use crate::{
     images::{Picture, Way},
     input::Input,
     keychain,
+    language::{self, Languages, say},
     lyrics::{self, Song, Words},
     motion::{Medium, Motion},
     settings::{Settings, Updates},
     songbook::{Search, Songbook},
-    theme::{FIRST, Theme, Themes},
+    theme::{Theme, Themes},
     web,
 };
 use playlists::{Desk, Undo, Wish};
@@ -45,8 +46,8 @@ const CLOSING: Duration = Duration::from_millis(1000);
 const SKIPPING: Duration = Duration::from_millis(500);
 /// For how long a mouse that doesn't move still points at something.
 const MOUSE_REST: Duration = Duration::from_secs(15);
-/// How often a theme that someone is working on is read again.
-const THEME_CHECK: Duration = Duration::from_millis(900);
+/// How often a theme or a language that someone is working on is read again.
+const FILE_CHECK: Duration = Duration::from_millis(900);
 const UPDATE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long "Later" lasts, in seconds.
 const LATER: u64 = 24 * 60 * 60;
@@ -139,6 +140,8 @@ pub enum Action {
     Cover,
     Themes,
     KeepTheme,
+    Languages,
+    KeepLanguage,
     /// Shows what there is to know about a new version.
     Update,
     Install,
@@ -178,6 +181,8 @@ pub enum Overlay {
     Settings,
     /// Takes the place of the lists. The chosen theme is already in use.
     Themes,
+    /// The same for languages.
+    Languages,
     Update,
     /// Where to put a song.
     AddTo,
@@ -349,9 +354,15 @@ pub struct App {
     pub settings: Settings,
     pub themes: Themes,
     pub theme: Rc<Theme>,
-    themes_read: Instant,
     /// The names of the files, while the user chooses one.
     pub theme_list: List<String>,
+    pub languages: Languages,
+    /// The code of the one that ytmcli speaks.
+    language: String,
+    /// All codes, while the user chooses one. The first one is empty and stands for
+    /// the language of the computer.
+    pub language_list: List<String>,
+    files_read: Instant,
     pub covers: Covers,
     /// How this terminal shows real pictures, if it can.
     pub images: Option<Way>,
@@ -396,8 +407,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(now: Instant, settings: Settings, themes: Themes, can_update: bool) -> Self {
+    pub fn new(now: Instant, settings: Settings, themes: Themes, languages: Languages, can_update: bool) -> Self {
         let theme = themes.find(&settings.theme);
+        let language = language::code(&settings.language, &languages.ids());
         Self {
             now,
             started: now,
@@ -427,8 +439,11 @@ impl App {
             settings,
             themes,
             theme,
-            themes_read: now,
             theme_list: List::default(),
+            languages,
+            language,
+            language_list: List::default(),
+            files_read: now,
             covers: Covers::default(),
             images: None,
             pictures: Vec::new(),
@@ -468,7 +483,7 @@ impl App {
         self.motion.advance(now, self.player.playing, self.progress());
         self.songbook.follow(self.position());
         self.jobs.extend(self.covers.take_orders().into_iter().map(Job::FindCover));
-        self.read_themes();
+        self.read_files();
         if self.next_check.is_some_and(|at| at <= now) && self.settings.updates != Updates::Off {
             self.next_check = Some(now + UPDATE_CHECK);
             if self.update == Update::None {
@@ -478,11 +493,11 @@ impl App {
         // A new version has to be let in by the user.
         let is_stuck = self.session == Session::Loading && now.duration_since(self.loading_since) > SLOW_LOAD;
         if is_stuck && self.has_keychain && self.settings.keychain && self.notice().is_none() {
-            self.tell("macOS may be asking for your password. Choose Always Allow to go on.");
+            self.tell(say::news::macos_asks());
         }
         if self.had_browser && self.session == Session::SignedOut && self.opening.is_none() {
             self.had_browser = false;
-            self.tell("ytmcli works without a browser now. Press i to sign in once more.");
+            self.tell(say::news::no_browser_inside());
         }
         let is_calm = !self.editing || self.last_key.is_none_or(|key| now.duration_since(key) > CALM);
         if self.asks_for_update && self.overlay.is_none() && self.opening.is_none() && is_calm {
@@ -579,7 +594,7 @@ impl App {
     pub fn connected(&mut self) {
         self.has_engine = true;
         if std::mem::take(&mut self.is_signing_out) {
-            self.tell("You are signed out.");
+            self.tell(say::news::signed_out());
         }
     }
 
@@ -639,7 +654,7 @@ impl App {
                     (Ok(reply), purpose) => self.answer(purpose, reply),
                     (Err(_), Purpose::Lyrics(song)) => self.show_lyrics(&song, Vec::new()),
                     (Err(reason), purpose) => {
-                        self.warn(clean_text(&reason));
+                        self.warn(language::from_engine(&reason));
                         match purpose {
                             Purpose::Change(wish) => self.did_not_come_true(&wish),
                             Purpose::Choices if self.overlay == Some(Overlay::AddTo) => self.overlay = None,
@@ -666,10 +681,10 @@ impl App {
         }
         match (before, session) {
             (Session::WindowOpen, Session::SignedOut) => {
-                self.warn("Nobody has signed in. Press i to try again, or see `ytm login --help` for other ways.");
+                self.warn(say::news::nobody_signed_in());
             }
             (Session::SignedOut, Session::WindowOpen) => {
-                self.tell("Sign in inside the new window. It closes by itself, within half a minute.");
+                self.tell(say::news::window_open());
             }
             _ => {}
         }
@@ -752,11 +767,11 @@ impl App {
     /// What the user is waiting for.
     pub fn busy(&self) -> Option<&'static str> {
         let named = |purpose: &Purpose| match purpose {
-            Purpose::Search => Some("Searching"),
-            Purpose::Playlists => Some("Loading your playlists"),
-            Purpose::OpenPlaylist(_) | Purpose::LookAt(_) => Some("Opening the playlist"),
+            Purpose::Search => Some(say::busy::searching()),
+            Purpose::Playlists => Some(say::busy::playlists()),
+            Purpose::OpenPlaylist(_) | Purpose::LookAt(_) => Some(say::busy::opening()),
             Purpose::Change(wish) => wish.label(),
-            Purpose::Start => Some("Starting the music"),
+            Purpose::Start => Some(say::busy::starting()),
             Purpose::Lyrics(_) | Purpose::Reload(_) | Purpose::Choices | Purpose::Other => None,
         };
         self.pending.iter().rev().find_map(|(_, purpose)| named(purpose))
@@ -764,6 +779,11 @@ impl App {
 
     pub fn notice(&self) -> Option<&Notice> {
         self.notice.as_ref().filter(|notice| self.now.duration_since(notice.since) < NOTICE_TIME)
+    }
+
+    /// For how many seconds the notice has been there.
+    pub fn notice_time(&self) -> f64 {
+        self.notice.as_ref().map_or(0.0, |notice| self.now.duration_since(notice.since).as_secs_f64())
     }
 
     fn warn(&mut self, text: impl Into<String>) {
@@ -796,9 +816,7 @@ impl App {
                 if self.overlay == Some(Overlay::Update) {
                     self.exit = Some(Exit::Restart);
                 } else {
-                    self.tell(format!(
-                        "Version {version} is installed. Press u to restart into it, or just keep listening."
-                    ));
+                    self.tell(say::news::installed(version));
                 }
             }
             News::Installed(Err(reason)) => {
@@ -808,7 +826,7 @@ impl App {
                 if self.overlay == Some(Overlay::Update) {
                     self.overlay = None;
                 }
-                self.warn(format!("The update failed: {}", clean_text(&reason)));
+                self.warn(say::news::update_failed(clean_text(&reason)));
             }
             News::NotSaved(reason) => {
                 // Without the choice on the disk, a new engine would not know it.
@@ -817,9 +835,9 @@ impl App {
                     self.settings.keychain = !self.settings.keychain;
                     self.signs_in = false;
                 }
-                self.warn(format!("Your settings can't be saved: {reason}"));
+                self.warn(say::news::not_saved(reason));
             }
-            News::NotShown(address) => self.warn(format!("No browser has opened. The address is {address}")),
+            News::NotShown(address) => self.warn(say::news::no_browser(address)),
         }
     }
 
@@ -836,7 +854,7 @@ impl App {
                     _ => self.asks_for_update = was_asked || is_time,
                 }
             }
-            Ok(None) if was_asked => self.tell("You have the newest version."),
+            Ok(None) if was_asked => self.tell(say::news::newest()),
             Err(reason) if was_asked => self.warn(clean_text(&reason)),
             // Not worth disturbing anyone.
             _ => {}
@@ -889,6 +907,10 @@ impl App {
             KeyCode::F(9) => return self.act(Action::Next),
             _ => {}
         }
+        let is_typing = self.overlay.map_or(self.editing, |overlay| overlay == Overlay::Name);
+        if !is_typing && let KeyCode::Char(letter) = key.code {
+            key.code = KeyCode::Char(latin(letter));
+        }
         if let Some(overlay) = self.overlay {
             return self.overlay_key(overlay, key.code, control);
         }
@@ -938,6 +960,7 @@ impl App {
             KeyCode::Char('m') => Action::NextMachine,
             KeyCode::Char('C') => Action::Cover,
             KeyCode::Char('t') => Action::Themes,
+            KeyCode::Char('L') => Action::Languages,
             KeyCode::Char(',') => Action::Settings,
             KeyCode::Char('?') => Action::Help,
             KeyCode::Char('q') => Action::Quit,
@@ -958,13 +981,13 @@ impl App {
                 &[Action::KeepSignIn { in_keychain: false }, Action::KeepSignIn { in_keychain: true }, Action::Close]
             }
             (Overlay::Settings, _) => {
-                let mut rows = vec![Action::NextMachine, Action::Themes];
+                let mut rows = vec![Action::NextMachine, Action::Themes, Action::Languages];
                 rows.extend(self.images.map(|_| Action::SharpCovers));
                 rows.extend([Action::NextUpdates, Action::Opening]);
                 rows.extend(self.has_keychain.then_some(Action::AskKeychain));
                 return rows;
             }
-            (Overlay::Themes, _) => &[],
+            (Overlay::Themes | Overlay::Languages, _) => &[],
             (Overlay::Update, Update::Installing { .. }) => &[Action::Close],
             (Overlay::Update, _) => &[Action::Install, Action::Later, Action::AlwaysInstall],
             (Overlay::AddTo, _) => &[Action::NewPlaylist, Action::Close],
@@ -1010,12 +1033,16 @@ impl App {
             }
             (Overlay::AddTo, KeyCode::Char('c')) => self.act(Action::NewPlaylist),
             (Overlay::AddTo, _) if let Some(by) = self.step_of(code) => self.act(Action::Move(by)),
-            (Overlay::Themes, _) if let Some(by) = self.step_of(code) => self.act(Action::Move(by)),
+            (Overlay::Themes | Overlay::Languages, _) if let Some(by) = self.step_of(code) => {
+                self.act(Action::Move(by));
+            }
             (Overlay::Themes, KeyCode::Enter) => self.act(Action::KeepTheme),
-            (Overlay::Themes, KeyCode::Char('m')) => self.act(Action::NextMachine),
-            (Overlay::Themes, KeyCode::Char('C')) => self.act(Action::Cover),
-            (Overlay::Themes, KeyCode::Char(' ')) => self.act(Action::Toggle),
+            (Overlay::Languages, KeyCode::Enter) => self.act(Action::KeepLanguage),
+            (Overlay::Themes | Overlay::Languages, KeyCode::Char('m')) => self.act(Action::NextMachine),
+            (Overlay::Themes | Overlay::Languages, KeyCode::Char('C')) => self.act(Action::Cover),
+            (Overlay::Themes | Overlay::Languages, KeyCode::Char(' ')) => self.act(Action::Toggle),
             (Overlay::Themes, KeyCode::Char('t')) => self.act(Action::Close),
+            (Overlay::Languages, KeyCode::Char('l' | 'L')) => self.act(Action::Close),
             (Overlay::Playlist, KeyCode::Char('1')) => self.act(Action::ShowTo(Visibility::Private)),
             (Overlay::Playlist, KeyCode::Char('2')) => self.act(Action::ShowTo(Visibility::Unlisted)),
             (Overlay::Playlist, KeyCode::Char('3')) => self.act(Action::ShowTo(Visibility::Public)),
@@ -1035,6 +1062,7 @@ impl App {
             (Overlay::Settings, KeyCode::Char('o')) => self.act(Action::Opening),
             (Overlay::Settings, KeyCode::Char('m')) => self.act(Action::NextMachine),
             (Overlay::Settings, KeyCode::Char('t')) => self.act(Action::Themes),
+            (Overlay::Settings, KeyCode::Char('l')) => self.act(Action::Languages),
             (Overlay::Settings, KeyCode::Char('c')) if self.images.is_some() => self.act(Action::SharpCovers),
             (Overlay::Settings, KeyCode::Char('k')) if self.has_keychain => self.act(Action::AskKeychain),
             (Overlay::Keychain { .. }, KeyCode::Char('1')) => self.act(Action::KeepSignIn { in_keychain: false }),
@@ -1113,6 +1141,10 @@ impl App {
                     let again = self.theme_list.selected == row;
                     self.act(if again { Action::KeepTheme } else { Action::Select(row) });
                 }
+                TargetKind::Row(row) if self.overlay == Some(Overlay::Languages) => {
+                    let again = self.language_list.selected == row;
+                    self.act(if again { Action::KeepLanguage } else { Action::Select(row) });
+                }
                 TargetKind::Row(row) => {
                     let again = self
                         .last_click
@@ -1170,13 +1202,13 @@ impl App {
                     self.motion.volume_changed = Some(self.now);
                     simple(self, Command::SetVolume(volume));
                 } else {
-                    self.warn("Play something first, then set the volume.");
+                    self.warn(say::news::no_volume());
                 }
             }
             Action::Shuffle => simple(self, Command::Shuffle),
             Action::Repeat => simple(self, Command::Repeat),
             Action::Show(tab) => {
-                self.leave_themes();
+                self.stop_choosing();
                 if tab != self.tab {
                     self.motion.turn_page();
                 }
@@ -1189,7 +1221,7 @@ impl App {
                 self.load_lyrics();
             }
             Action::EditSearch => {
-                self.leave_themes();
+                self.stop_choosing();
                 self.tab = Tab::Search;
                 self.editing = true;
                 self.input.end();
@@ -1228,7 +1260,7 @@ impl App {
             | Action::MoveSong(_)
             | Action::PutBack => self.change_playlists(action),
             Action::SignIn if self.is_signed_in() => {
-                self.tell("You are signed in. Press o to sign out.");
+                self.tell(say::news::already_signed_in());
             }
             Action::SignIn if self.has_keychain && self.session == Session::SignedOut => self.ask_keychain(true),
             Action::SignIn => simple(self, Command::SignIn { in_own_window: false }),
@@ -1239,13 +1271,13 @@ impl App {
                     self.settings.keychain = in_keychain;
                     self.signs_in = sign_in;
                     self.jobs.extend([Job::SaveSettings, Job::StartOver]);
-                    self.tell("Preparing the new place for your sign-in…");
+                    self.tell(say::news::new_place());
                 } else if sign_in && self.session == Session::SignedOut {
                     simple(self, Command::SignIn { in_own_window: false });
                 }
             }
             Action::AskSignOut if self.session == Session::SignedOut => {
-                self.tell("You are not signed in. Press i to sign in.");
+                self.tell(say::news::not_signed_in());
             }
             // In every other state there may be an account to forget, even offline.
             Action::AskSignOut => self.open_overlay(Overlay::SignOut),
@@ -1254,11 +1286,11 @@ impl App {
                 self.is_signing_out = true;
                 self.signs_in = false;
                 self.jobs.push(Job::StartOver);
-                self.tell("Signing out…");
+                self.tell(say::news::signing_out());
             }
             Action::ShowPage(address) => {
                 self.jobs.push(Job::ShowPage(address));
-                self.tell(format!("Opening {address} in your browser…"));
+                self.tell(say::news::opening(address));
             }
             Action::Help => self.open_overlay(Overlay::Help),
             Action::Settings => self.open_overlay(Overlay::Settings),
@@ -1283,18 +1315,18 @@ impl App {
                 }
                 self.jobs.push(Job::SaveSettings);
                 if !self.shows_machine {
-                    self.tell(format!("The {} needs a larger window to show up.", self.settings.machine.name()));
+                    self.tell(say::news::player_too_large(self.settings.machine.name()));
                 }
             }
             Action::Cover if self.motion.medium.title.is_empty() => {
-                self.tell("There is no cover without a song. Press / to find one.");
+                self.tell(say::news::no_cover());
             }
             Action::Cover => {
                 self.settings.shows_cover = !self.settings.shows_cover;
                 self.hides_cover = !self.settings.shows_cover;
                 self.jobs.push(Job::SaveSettings);
                 if !self.shows_machine {
-                    self.tell("The cover needs a larger window to show up.");
+                    self.tell(say::news::cover_too_large());
                 }
             }
             Action::Themes => self.show_themes(),
@@ -1302,7 +1334,16 @@ impl App {
                 if let Some(theme) = self.theme_list.selection() {
                     self.settings.theme = theme.clone();
                     self.jobs.push(Job::SaveSettings);
-                    self.tell(format!("{} it is.", self.theme.name));
+                    self.tell(say::news::theme_kept(&self.theme.name));
+                }
+                self.overlay = None;
+            }
+            Action::Languages => self.show_languages(),
+            Action::KeepLanguage => {
+                if let Some(language) = self.language_list.selection() {
+                    self.settings.language = language.clone();
+                    self.jobs.push(Job::SaveSettings);
+                    self.tell(say::news::language_kept(&self.languages.find(&self.language).name));
                 }
                 self.overlay = None;
             }
@@ -1316,7 +1357,7 @@ impl App {
                 let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
                 self.settings.ask_again_at = now + LATER;
                 self.jobs.push(Job::SaveSettings);
-                self.tell("All right. Press u whenever you want the update.");
+                self.tell(say::news::later());
             }
             Action::AlwaysInstall => {
                 self.settings.updates = match self.settings.updates {
@@ -1326,7 +1367,7 @@ impl App {
                 self.jobs.push(Job::SaveSettings);
             }
             Action::Close => {
-                self.leave_themes();
+                self.stop_choosing();
                 self.overlay = None;
             }
             Action::Quit => self.exit = Some(Exit::Quit),
@@ -1334,24 +1375,43 @@ impl App {
         }
     }
 
-    // ---- Themes ----
+    // ---- Themes and languages ----
+
+    /// Whether a list of themes or languages is in the place of the other lists.
+    pub fn is_choosing(&self) -> bool {
+        matches!(self.overlay, Some(Overlay::Themes | Overlay::Languages))
+    }
 
     fn show_themes(&mut self) {
+        self.stop_choosing();
         self.reload_themes();
         self.open_overlay(Overlay::Themes);
         self.editing = false;
-        if let Some((file, problem)) = self.themes.broken.first() {
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
-            self.warn(clean_text(&format!("{name} is no theme. {problem}")));
+        if let Some((file, problem)) = self.themes.first_problem() {
+            let text = say::news::no_theme(file, problem);
+            self.warn(clean_text(&text));
         }
     }
 
-    /// Goes back to the theme from before.
-    fn leave_themes(&mut self) {
-        if self.overlay == Some(Overlay::Themes) {
-            self.overlay = None;
-            self.theme = self.themes.find(&self.settings.theme);
+    fn show_languages(&mut self) {
+        self.stop_choosing();
+        self.reload_languages();
+        self.open_overlay(Overlay::Languages);
+        self.editing = false;
+        if let Some((file, problem)) = self.languages.first_problem() {
+            let text = say::news::no_language(file, problem);
+            self.warn(clean_text(&text));
         }
+    }
+
+    /// Goes back to the theme or the language from before.
+    fn stop_choosing(&mut self) {
+        match self.overlay {
+            Some(Overlay::Themes) => self.theme = self.themes.find(&self.settings.theme),
+            Some(Overlay::Languages) => self.speak(&self.settings.language.clone()),
+            _ => return,
+        }
+        self.overlay = None;
     }
 
     /// Uses the theme that is selected in the list.
@@ -1361,24 +1421,48 @@ impl App {
         }
     }
 
+    fn try_language(&mut self) {
+        if let Some(id) = self.language_list.selection().cloned() {
+            self.speak(&id);
+        }
+    }
+
+    fn speak(&mut self, chosen: &str) {
+        self.language = language::code(chosen, &self.languages.ids());
+        language::speak(&self.languages.find(&self.language));
+    }
+
     fn reload_themes(&mut self) {
         self.themes.reload();
         let selected = match self.overlay {
             Some(Overlay::Themes) => self.theme_list.selection().cloned().unwrap_or_default(),
             _ => self.settings.theme.clone(),
         };
-        self.theme_list.items = self.themes.entries.iter().map(|entry| entry.id.clone()).collect();
+        self.theme_list.items = self.themes.ids();
         self.theme_list.jump(self.themes.position(&selected), self.list_height);
         // With a mistake in its file, a theme stays as it was.
-        if self.themes.position(&selected) > 0 || selected.is_empty() || selected == FIRST {
+        if self.themes.has(&selected) {
             self.theme = self.themes.find(&selected);
         }
     }
 
-    /// Whether someone may be working on a theme of their own right now.
+    fn reload_languages(&mut self) {
+        self.languages.reload();
+        let selected = match self.overlay {
+            Some(Overlay::Languages) => self.language_list.selection().cloned().unwrap_or_default(),
+            _ => self.settings.language.clone(),
+        };
+        self.language_list.items = [String::new()].into_iter().chain(self.languages.ids()).collect();
+        let place = self.language_list.items.iter().position(|id| *id == selected);
+        self.language_list.jump(place.unwrap_or_default(), self.list_height);
+        if place.is_some() {
+            self.speak(&selected);
+        }
+    }
+
     /// Whether the cover belongs in front of the machine, which is at this place.
     pub fn wants_cover(&mut self, place: Rect) -> bool {
-        let is_free = self.opening.is_none() && matches!(self.overlay, None | Some(Overlay::Themes));
+        let is_free = self.opening.is_none() && (self.overlay.is_none() || self.is_choosing());
         let is_over = is_free && self.mouse.is_some_and(|mouse| place.contains(mouse));
         self.hides_cover &= is_over;
         // Nobody says when the mouse has left the window.
@@ -1389,24 +1473,35 @@ impl App {
 
     /// Whether something may change soon without anyone doing anything here.
     pub fn is_watchful(&self) -> bool {
-        self.peeks_at_cover || self.watches_themes()
+        self.peeks_at_cover || self.watches_themes() || self.watches_languages()
     }
 
-    pub fn watches_themes(&self) -> bool {
+    /// Whether someone may be working on a theme of their own right now.
+    fn watches_themes(&self) -> bool {
         self.overlay == Some(Overlay::Themes) || self.themes.is_own(&self.settings.theme)
     }
 
-    fn read_themes(&mut self) {
-        if !self.watches_themes() || self.now.duration_since(self.themes_read) < THEME_CHECK {
+    fn watches_languages(&self) -> bool {
+        self.overlay == Some(Overlay::Languages) || self.languages.is_own(&self.language)
+    }
+
+    /// Shows at once what someone has changed in their theme or language.
+    fn read_files(&mut self) {
+        if self.now.duration_since(self.files_read) < FILE_CHECK {
             return;
         }
-        self.themes_read = self.now;
-        if self.themes.are_outdated() {
+        self.files_read = self.now;
+        let mut problem = None;
+        if self.watches_themes() && self.themes.is_outdated() {
             self.reload_themes();
-            if let Some((file, problem)) = self.themes.broken.first() {
-                let name = file.file_name().unwrap_or_default().to_string_lossy();
-                self.warn(clean_text(&format!("{name}: {problem}")));
-            }
+            problem = self.themes.first_problem();
+        }
+        if self.watches_languages() && self.languages.is_outdated() {
+            self.reload_languages();
+            problem = self.languages.first_problem();
+        }
+        if let Some((file, problem)) = problem {
+            self.warn(clean_text(&format!("{file}: {problem}")));
         }
     }
 
@@ -1433,12 +1528,12 @@ impl App {
             Update::Installed(_) => self.exit = Some(Exit::Restart),
             Update::Available(_) | Update::Installing { .. } => self.open_overlay(Overlay::Update),
             Update::None if !self.can_update => {
-                self.tell("This copy was built from its source, so it can't update itself.");
+                self.tell(say::news::built_from_source());
             }
             Update::None => {
                 self.wants_newest = true;
                 self.jobs.push(Job::CheckForUpdate);
-                self.tell("Looking for a new version…");
+                self.tell(say::news::looking_for_update());
             }
         }
     }
@@ -1454,7 +1549,7 @@ impl App {
         match (has_song, self.tab == Tab::Playlists && self.open.is_none()) {
             (true, true) => self.play_all(),
             (true, false) => self.activate(),
-            _ => self.warn("Nothing to play yet. Press / to search."),
+            _ => self.warn(say::news::nothing_to_play()),
         }
     }
 
@@ -1510,6 +1605,10 @@ impl App {
             act(&mut self.theme_list);
             return self.try_theme();
         }
+        if self.overlay == Some(Overlay::Languages) {
+            act(&mut self.language_list);
+            return self.try_language();
+        }
         match (self.tab, &mut self.open, &mut self.playlists) {
             (Tab::Search, ..) => act(&mut self.results),
             (Tab::Queue, ..) => act(&mut self.queue),
@@ -1523,8 +1622,21 @@ impl App {
 
 /// What the machine on the deck needs to know about a song.
 fn medium(track: &Track) -> Medium {
-    let title = if track.title.is_empty() { "Loading…" } else { &track.title };
+    let title = if track.title.is_empty() { say::deck::loading() } else { &track.title };
     Medium { title: title.into(), cover: track.cover.clone() }
+}
+
+/// The letter in the same place on a Latin keyboard, because every key here is named
+/// after one. Whoever writes Russian does not have to switch for them.
+fn latin(letter: char) -> char {
+    const RUSSIAN: &str = "йцукенгшщзфывапролдячсмитьб";
+    const LATIN: &str = "qwertyuiopasdfghjklzxcvbnm,";
+    let small = letter.to_lowercase().next().unwrap_or(letter);
+    match RUSSIAN.chars().position(|known| known == small).and_then(|at| LATIN.chars().nth(at)) {
+        Some(latin) if small == letter => latin,
+        Some(latin) => latin.to_ascii_uppercase(),
+        None => letter,
+    }
 }
 
 impl Purpose {
@@ -1613,7 +1725,8 @@ pub mod tests {
 
     impl Stage {
         pub fn new(width: u16, height: u16) -> Self {
-            let mut app = App::new(Instant::now(), Settings::default(), Themes::built_in(), false);
+            let mut app =
+                App::new(Instant::now(), Settings::default(), Themes::built_in(), Languages::built_in(), false);
             app.has_keychain = false;
             app.engine_message(EngineMessage::Session(Session::SignedOut));
             Self { app, terminal: Terminal::new(TestBackend::new(width, height)).unwrap(), last_id: 0 }
@@ -1647,6 +1760,12 @@ pub mod tests {
         pub fn screen(&mut self) -> String {
             self.terminal.draw(|frame| ui::draw(frame, &mut self.app)).unwrap();
             self.terminal.backend().to_string()
+        }
+
+        /// The same without what earlier screens have left behind wide letters.
+        fn fresh_screen(&mut self) -> String {
+            self.terminal.clear().unwrap();
+            self.screen()
         }
 
         /// Clicks the first place where the screen shows this text.
@@ -1874,7 +1993,7 @@ pub mod tests {
         small.app.editing = false;
         small.screen();
         small.typed("m");
-        assert!(small.screen().contains("The RECORD PLAYER needs a larger window"));
+        assert!(small.screen().contains("A larger window shows it: RECORD PLAYER"));
     }
 
     /// Longer than the cover needs to come or to go.
@@ -2050,7 +2169,7 @@ pub mod tests {
     fn themes_can_be_tried_before_one_is_kept() {
         let mut stage = Stage::with_results(3);
         let theme = |stage: &Stage| stage.app.theme.name.clone();
-        let names: Vec<_> = stage.app.themes.entries.iter().map(|entry| entry.theme.name.clone()).collect();
+        let names: Vec<_> = stage.app.themes.entries.iter().map(|entry| entry.item.name.clone()).collect();
         stage.typed("t");
         assert!(stage.screen().contains("by Arcphysx") && stage.screen().contains("keep this theme"));
         stage.typed("jj");
@@ -2208,8 +2327,177 @@ pub mod tests {
         stage.app.news(News::NotShown(web::PROJECT));
         assert!(stage.screen().contains("The address is https://github.com/arcphysx/ytmcli"));
         stage.app.act(Action::Help);
-        stage.click("made by Arcphysx. Not");
+        stage.click("made by Arcphysx · Not");
         assert_eq!((stage.app.overlay, &stage.app.jobs[..]), (Some(Overlay::Help), &[Job::ShowPage(web::PROJECT)][..]));
+    }
+
+    /// A folder of its own for each test, with this language in it.
+    fn with_language(stage: &mut Stage, name: &str, text: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("ytm-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("xx.toml"), text).unwrap();
+        stage.app.languages = Languages::load_from(folder.clone());
+        folder
+    }
+
+    #[test]
+    fn languages_can_be_tried_before_one_is_kept() {
+        let mut stage = Stage::with_results(3);
+        let text = "name = \"Mirror\"\nenglish = \"Mirrored\"\n[tabs]\nsearch = \"HCRAES\"\n";
+        let folder = with_language(&mut stage, "try", text);
+        stage.typed("L");
+        let screen = stage.screen();
+        assert!(screen.contains("Automatic") && screen.contains("Mirrored") && screen.contains("1 SEARCH"));
+        // Behind the automatic one and English.
+        stage.typed("jj");
+        assert!(stage.screen().contains("1 HCRAES") && stage.screen().contains("2 QUEUE"));
+        stage.press(KeyCode::Esc);
+        assert!(stage.screen().contains("1 SEARCH") && stage.app.settings.language.is_empty());
+
+        // The settings show it, and the way back is easy to find in any language.
+        stage.typed(",l");
+        stage.click("Mirror ");
+        stage.press(KeyCode::Enter);
+        assert_eq!((stage.app.overlay, stage.app.settings.language.as_str()), (None, "xx"));
+        assert_eq!(stage.app.jobs, [Job::SaveSettings]);
+        assert!(stage.screen().contains("ytmcli speaks Mirror now."));
+        stage.typed(",");
+        assert!(stage.screen().contains("‹ MIRROR ›"));
+        stage.press(KeyCode::Esc);
+
+        // Whoever works on a language sees every change, but no mistake ruins the screen.
+        let write = |stage: &mut Stage, text: &str| {
+            std::fs::write(folder.join("xx.toml"), text).unwrap();
+            let later = SystemTime::now() + Duration::from_secs(5);
+            std::fs::File::options().write(true).open(folder.join("xx.toml")).unwrap().set_modified(later).unwrap();
+            stage.wait(FILE_CHECK);
+        };
+        write(&mut stage, "name = ");
+        assert!(stage.screen().contains("xx.toml: line 1") && stage.screen().contains("1 HCRAES"));
+        write(&mut stage, &text.replace("HCRAES", "FIND"));
+        assert!(stage.screen().contains("1 FIND"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Every screen and dialog, by name, with a song that plays and an open playlist.
+    fn screens(stage: &mut Stage) -> Vec<(&'static str, String)> {
+        let mut shown = Vec::new();
+        let app = &mut stage.app;
+        app.engine_message(EngineMessage::Session(Session::SignedOut));
+        shown.push(("start", stage.fresh_screen()));
+        stage.sign_in(true);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        stage.app.engine_message(EngineMessage::Queue(Queue { tracks: songs(3), current: Some(0) }));
+        stage.app.results = List::new(songs(3));
+        stage.app.editing = false;
+        shown.push(("search", stage.fresh_screen()));
+        for (name, tab) in [("queue", Tab::Queue), ("lyrics", Tab::Lyrics), ("playlists", Tab::Playlists)] {
+            stage.app.act(Action::Show(tab));
+            shown.push((name, stage.fresh_screen()));
+        }
+        let playlist = |title: &str| Playlist { id: "PL1".into(), title: title.into(), detail: "3 songs".into() };
+        stage.app.playlists = Some(List::new(vec![playlist("Road trip"), playlist("Focus")]));
+        shown.push(("library", stage.fresh_screen()));
+        let (title, tracks) = ("Road trip".into(), List::new(songs(3)));
+        let visibility = Some(Visibility::Private);
+        stage.app.open = Some(OpenPlaylist { id: "PL1".into(), title, visibility, tracks });
+        shown.push(("playlist", stage.fresh_screen()));
+        stage.app.desk =
+            Desk { song: Some(track("id0", "Song 0")), playlist: playlist("Road trip"), visibility, ..Desk::default() };
+        stage.app.has_keychain = true;
+        stage.app.can_update = true;
+        stage.app.images = Some(Way::Kitty);
+        stage.app.update = Update::Available("9.9.9".into());
+        for (name, overlay) in [
+            ("help", Overlay::Help),
+            ("sign out", Overlay::SignOut),
+            ("keychain", Overlay::Keychain { sign_in: true }),
+            ("add to", Overlay::AddTo),
+            ("change", Overlay::Playlist),
+            ("delete", Overlay::Delete),
+            ("name", Overlay::Name),
+            ("update", Overlay::Update),
+        ] {
+            stage.app.open_overlay(overlay);
+            shown.push((name, stage.fresh_screen()));
+        }
+        stage.app.desk.visibility = None;
+        stage.app.open_overlay(Overlay::Delete);
+        shown.push(("leave", stage.fresh_screen()));
+        stage.app.open_overlay(Overlay::Settings);
+        for row in 0..stage.app.choices(Overlay::Settings).len() {
+            stage.app.focus = row;
+            shown.push(("settings", stage.fresh_screen()));
+        }
+        stage.app.overlay = None;
+        stage.app.act(Action::Themes);
+        shown.push(("themes", stage.fresh_screen()));
+        stage.app.act(Action::Languages);
+        shown.push(("languages", stage.fresh_screen()));
+        stage.app.overlay = None;
+        shown
+    }
+
+    /// Long words may leave something out in a small window, but not in a usual one.
+    #[test]
+    fn every_language_fits_on_the_screen() {
+        const WHOLE: [(&str, &[&str]); 14] = [
+            ("start", &["tabs.", "header.guest", "header.sign_in", "deck.insert", "deck.empty", "lists.welcome"]),
+            ("search", &["deck.playing", "deck.cover", "deck.shuffle", "deck.repeat", "deck.volume", "footer.add"]),
+            ("library", &["lists.your_playlists", "footer.open", "footer.play_all", "footer.new", "footer.delete"]),
+            ("playlist", &["footer.take_out", "footer.move_song", "footer.back"]),
+            ("help", &["help."]),
+            ("sign out", &["sign_out.", "header.sign_out", "dialogs.cancel"]),
+            ("keychain", &["keychain.title", "keychain.question", "keychain.recommended", "keychain.enter_opens"]),
+            ("add to", &["playlists.add_title", "playlists.looking", "lists.new_playlist", "dialogs.cancel"]),
+            (
+                "change",
+                &["playlists.change_title", "playlists.link", "playlists.now", "playlists.rename", "dialogs.close"],
+            ),
+            ("delete", &["playlists.delete", "playlists.delete_about", "dialogs.cancel"]),
+            ("leave", &["playlists.leave", "playlists.leave_about"]),
+            ("update", &["update.now", "update.later", "update.always"]),
+            (
+                "settings",
+                &["settings.theme", "settings.language", "settings.updates", "settings.sign_in", "settings.keys"],
+            ),
+            ("languages", &["lists.languages", "lists.automatic", "footer.keep_language", "footer.cancel"]),
+        ];
+        let mut cut = Vec::new();
+        for entry in &Languages::built_in().entries {
+            for (width, height) in [(1, 1), (40, 12), (60, 16), (80, 24), (120, 40), (100, 34)] {
+                let mut stage = Stage::new(width, height);
+                stage.app.settings.language.clone_from(&entry.id);
+                stage.app.speak(&entry.id);
+                let screens = screens(&mut stage);
+                if width < 100 {
+                    continue;
+                }
+                for (name, texts) in WHOLE {
+                    let (_, screen) = screens.iter().find(|(known, _)| *known == name).expect(name);
+                    let texts = texts.iter().flat_map(|part| language::tests::named(part));
+                    // The pieces around a value, because that can be anything.
+                    let lacks = |text: &&str| !text.split(['{', '}']).step_by(2).all(|part| screen.contains(part));
+                    cut.extend(texts.filter(lacks).map(|text| format!("{} {width} {name}: {text}\n", entry.id)));
+                }
+            }
+        }
+        assert!(cut.is_empty(), "\n{}", cut.concat());
+    }
+
+    #[test]
+    fn keys_work_on_a_russian_keyboard_too() {
+        let mut stage = Stage::with_results(3);
+        stage.app.engine_message(EngineMessage::Player(playing()));
+        assert_eq!(stage.typed("ты"), [Command::Next, Command::Shuffle]);
+        stage.typed("Д");
+        assert_eq!(stage.app.overlay, Some(Overlay::Languages));
+        stage.press(KeyCode::Esc);
+        // What is typed stays as it is.
+        stage.typed("/");
+        stage.app.input.clear();
+        stage.typed("тыД");
+        assert_eq!(stage.app.input.text(), "тыД");
     }
 
     #[test]
@@ -2388,7 +2676,7 @@ pub mod tests {
         assert!(stage.screen().contains("u UPDATE"));
         // The next start stays quiet, but the button is there.
         let settings = stage.app.settings.clone();
-        stage.app = App::new(Instant::now(), settings, Themes::built_in(), true);
+        stage.app = App::new(Instant::now(), settings, Themes::built_in(), Languages::built_in(), true);
         stage.app.news(News::Newest(Ok(Some("9.9.9".into()))));
         stage.wait(Duration::from_secs(5));
         assert!(stage.app.overlay.is_none() && stage.screen().contains("u UPDATE"));

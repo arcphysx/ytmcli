@@ -1,0 +1,670 @@
+# Everything that ytmcli says, in English. Every other language is a copy of this file.
+# README.md in this folder says how to make one.
+#
+# - Translate what is between the quotes. What is before the "=" stays as it is.
+# - Words in braces, such as {song}, are filled in later. Keep them, in any order.
+# - Commands (`ytm login`), single keys (press i) and names (YouTube Music) stay as they are.
+
+# How the people who speak the language call it, and how it is called in English.
+name = "English"
+english = "English"
+# Who has translated or checked it, under names that everyone may see.
+translators = ["Arcphysx"]
+
+# Keys on the keyboard, as they are written there.
+[keys]
+space = "space"
+enter = "enter"
+esc = "esc"
+
+# ---- The full-screen player ----
+
+# The line at the top. Short words show more of it in a small window.
+[tabs]
+search = "SEARCH"
+queue = "QUEUE"
+playlists = "PLAYLISTS"
+lyrics = "LYRICS"
+
+[header]
+settings = "SETTINGS"
+help = "HELP"
+# Buttons for a new version of ytmcli.
+update = "UPDATE"
+restart = "RESTART"
+# A lamp for the account. The first one is for the start, like a radio that looks for a station.
+loading = "TUNING IN"
+guest = "GUEST"
+signed_in = "SIGNED IN"
+premium = "PREMIUM"
+offline = "OFFLINE"
+window_open = "SEE SIGN-IN WINDOW"
+# Buttons beside it.
+sign_in = "SIGN IN"
+sign_out = "SIGN OUT"
+show_window = "SHOW"
+
+# The animation at the start, which looks like an old video tape.
+[opening]
+play = "PLAY"
+tagline = "YOUTUBE MUSIC IN YOUR TERMINAL"
+ready = "READY"
+skip = "any key skips"
+
+# The deck with the cassette, which looks like a stereo from the eighties.
+[deck]
+name = "STEREO {player}"
+# The four players.
+cassette = "CASSETTE DECK"
+record = "RECORD PLAYER"
+disc = "CD PLAYER"
+decks = "DJ BOARD"
+# Stands before the name of ytmcli's author.
+by = "by"
+# A button that shows the cover of the album.
+cover = "COVER"
+# Lamps.
+stopped = "STOPPED"
+playing = "PLAYING"
+paused = "PAUSED"
+shuffle = "SHUFFLE"
+repeat = "REPEAT"
+repeat_all = "REPEAT ALL"
+repeat_one = "REPEAT ONE"
+# Keys.
+back = "BACK"
+play = "PLAY"
+pause = "PAUSE"
+next = "NEXT"
+# The same as shuffle and repeat, for small windows.
+shuffle_short = "SHUF"
+repeat_short = "REP"
+volume = "VOL"
+loading = "Loading…"
+# While there is no song.
+empty = "Nothing inserted"
+empty_hint = "Press / and search for a song"
+# Inside of the empty cassette deck.
+insert = "INSERT MUSIC"
+# Below the two records of the DJ board: what the record there is doing.
+on_air = "ON AIR"
+on_pause = "PAUSED"
+no_record = "EMPTY"
+leaving = "OUT"
+coming = "NEXT"
+
+[lists]
+up_next = "UP NEXT"
+your_playlists = "YOUR PLAYLISTS"
+themes = "THEMES"
+languages = "LANGUAGES"
+search_empty = "Press / to search"
+welcome = "Search YouTube Music for a song or an artist."
+# Stands before the name of ytmcli's author.
+made_by = "made by"
+queue_empty = "The queue is empty. Songs show up here once something plays."
+playlists_loading = "Loading your playlists…"
+playlists_window = "Sign in inside the other window to continue."
+playlists_guest = "Sign in with Google to see your playlists."
+playlists_offline = "Waiting for YouTube Music."
+no_playlists = "You have no playlists yet."
+new_playlist = "NEW PLAYLIST"
+playlist_empty = "No songs yet. Choose one somewhere else and press a to add it."
+nothing = "Nothing here."
+# For themes and languages: who made them, and a mark for those that the user has made.
+author = "by {author}"
+yours = "yours"
+# Stands behind a language that a computer has translated.
+unchecked = "nobody has checked it yet"
+theme_hint = "Make your own: {command}"
+language_hint = "Correct one or add your own: {command}"
+# The first entry in the list of languages.
+automatic = "Automatic"
+automatic_about = "the language of this computer"
+too_small = "Please make this window a little bigger."
+
+# What the keys do, in the line at the bottom. As short as possible.
+[footer]
+play = "play"
+pause = "pause"
+next = "next"
+help = "help"
+leave = "leave playing"
+quit = "stop & quit"
+search = "search"
+add = "add to playlist"
+open = "open"
+play_all = "play all"
+new = "new"
+change = "change"
+delete = "delete"
+take_out = "take out"
+move_song = "move"
+back = "back"
+done = "done"
+cancel = "cancel"
+keep_theme = "keep this theme"
+keep_language = "keep this language"
+sing = "sing from here"
+follow = "follow"
+
+# What the user is waiting for.
+[busy]
+searching = "Searching…"
+playlists = "Loading your playlists…"
+opening = "Opening the playlist…"
+starting = "Starting the music…"
+saving = "Saving…"
+
+# The list of all keys.
+[help]
+play = "play or pause"
+skip = "next, previous song"
+seek = "10 seconds back, forward"
+volume = "volume"
+shuffle = "shuffle, repeat"
+search = "search"
+choose = "choose and play"
+play_all = "play a whole playlist"
+follow = "lyrics: follow the music"
+like = "like, add to a playlist"
+like_playing = "the same for what plays"
+playlists = "new playlist, change one"
+take_out = "take out, put back, move"
+tabs = "search to lyrics"
+sign_in = "sign in, sign out"
+settings = "settings"
+player = "another player on top"
+cover = "the cover of the album"
+looks = "themes, languages"
+update = "update ytmcli"
+browser = "YouTube Music in a browser"
+leave = "leave, music keeps playing"
+quit = "stop the music and quit"
+function_keys = "the tabs, while typing too"
+music_keys = "back, play, next"
+note = "The media keys and the mouse work too."
+unofficial = "Not affiliated with YouTube."
+
+[dialogs]
+cancel = "CANCEL"
+close = "CLOSE"
+
+[sign_out]
+question = "Sign out of your Google account?"
+about = "ytmcli forgets it and the music stops."
+
+# Where a Mac keeps the sign-in.
+[keychain]
+title = "YOUR SIGN-IN"
+question = "Where should ytmcli keep your Google sign-in?"
+folder = "Private folder"
+folder_about = "Never asks for a password. Other accounts on this Mac can't read it, but programs that you run could."
+keychain = "macOS keychain"
+keychain_about = "Also protects copied files, such as backups. macOS asks for your password after every update."
+recommended = "RECOMMENDED"
+stops_and_opens = "This stops the music and opens the sign-in window."
+stops = "This stops the music and empties the queue."
+enter_opens = "enter opens the sign-in window, esc cancels"
+enter_keeps = "enter keeps it this way, esc cancels"
+
+[settings]
+on = "ON"
+off = "OFF"
+player = "Player"
+player_about = "What plays the music at the top left. A click on its name changes it too."
+theme = "Theme"
+theme_about = "The colours of everything. You can also make your own: {command}"
+language = "Language"
+language_about = "What ytmcli speaks. You can also correct a language or add yours: {command}"
+automatic = "AUTOMATIC"
+sharp_covers = "Sharp covers"
+sharp_covers_about = "Shows albums as real pictures, which your terminal can do. {off} draws them with characters."
+updates = "New versions"
+updates_ask = "ASK ME"
+updates_automatic = "AUTOMATIC"
+updates_about = "{ask} shows a question, {automatic} installs them in the background, {off} never looks for them."
+updates_impossible = "This copy was built from its source and can't replace itself. This is for installed copies."
+opening = "Opening animation"
+opening_about = "Plays while ytmcli starts. Any key skips it."
+sign_in = "Google sign-in"
+sign_in_about = "Where ytmcli keeps your Google sign-in on this Mac. After a change, you sign in once more."
+keys = "enter changes, esc closes"
+
+[update]
+unpacking = "Unpacking version {version}…"
+downloading = "Downloading version {version}…"
+restarts = "ytmcli restarts by itself when it is done."
+hide = "HIDE"
+news = "Version {version} is here!"
+about = "You have {version}. Everything installs by itself."
+now = "UPDATE NOW"
+later = "LATER"
+always = "Install new versions automatically"
+
+# The dialogs about playlists.
+[playlists]
+add_title = "ADD TO PLAYLIST"
+looking = "Looking for your playlists…"
+in_there = "in there"
+only_you = "Only you will see it. You can change that later."
+first_song = '"{song}" will be its first song.'
+until_now = "Until now: {name}"
+create = "CREATE"
+rename = "RENAME"
+name = "Name"
+change_title = "CHANGE PLAYLIST"
+who = "Who can see {playlist}?"
+nobody = "Only you"
+link = "Everyone who has the link"
+everyone = "Everyone"
+now = "NOW"
+delete = "DELETE"
+delete_question = "Delete {playlist}?"
+delete_about = "This can't be undone. The songs themselves stay."
+leave = "TAKE OUT"
+leave_question = "Take {playlist} out of your library?"
+leave_about = "It belongs to someone else and stays on YouTube Music."
+# How many songs a new playlist has.
+one_song = "1 song"
+no_songs = "No songs yet"
+
+# The karaoke stage.
+[lyrics]
+title = "SING ALONG"
+nothing_plays = "Play a song to sing along."
+waiting = "Waiting for the song…"
+looking = "Looking for the lyrics…"
+try_again = "Press 4 to try again."
+none = "There are no lyrics for this song."
+none_about = "Neither LRCLIB nor YouTube Music has any."
+no_timing = "Timing is not available for this song, so the lyrics won't follow the music."
+no_timing_because = "{reason}, so the lyrics won't follow the music. Press 4 to try again."
+scroll = "Scroll with ↑ ↓ or the mouse."
+source = "Source: {name}"
+
+# News in the line at the bottom. They disappear after a few seconds.
+[news]
+macos_asks = "macOS may be asking for your password. Choose Always Allow to go on."
+no_browser_inside = "ytmcli works without a browser now. Press i to sign in once more."
+signed_out = "You are signed out."
+nobody_signed_in = "Nobody has signed in. Press i to try again, or see `ytm login --help` for other ways."
+window_open = "Sign in inside the new window. It closes by itself, within half a minute."
+installed = "Version {version} is installed. Press u to restart into it, or just keep listening."
+update_failed = "The update failed: {reason}"
+not_saved = "Your settings can't be saved: {reason}"
+no_browser = "No browser has opened. The address is {address}"
+newest = "You have the newest version."
+no_volume = "Play something first, then set the volume."
+already_signed_in = "You are signed in. Press o to sign out."
+new_place = "Preparing the new place for your sign-in…"
+not_signed_in = "You are not signed in. Press i to sign in."
+signing_out = "Signing out…"
+opening = "Opening {address} in your browser…"
+player_too_large = "A larger window shows it: {player}"
+no_cover = "There is no cover without a song. Press / to find one."
+cover_too_large = "The cover needs a larger window to show up."
+theme_kept = "{theme} it is."
+language_kept = "ytmcli speaks {language} now."
+later = "All right. Press u whenever you want the update."
+no_theme = "{file} is no theme. {problem}"
+no_language = "{file} is no language. {problem}"
+built_from_source = "This copy was built from its source, so it can't update itself."
+looking_for_update = "Looking for a new version…"
+nothing_to_play = "Nothing to play yet. Press / to search."
+needs_account = "Playlists and likes need an account. Press i to sign in."
+choose_song = "Choose a song first."
+liked = '"{song}" is in your Liked Music now.'
+unliked = '"{song}" is no longer in your Liked Music.'
+is_back = '"{song}" is back.'
+nothing_to_put_back = "There is nothing to put back."
+already_in = '"{song}" is already in {playlist}.'
+added = '"{song}" is in {playlist} now.'
+taken_out = '"{song}" is out of {playlist}. Press z to put it back.'
+not_yours = "This playlist belongs to someone else."
+open_first = "Open one of your playlists first, then move its songs."
+cannot_move = "The songs of this playlist can't be moved."
+choose_playlist = "Choose one of your playlists first. Press 3 to see them."
+fixed_playlist = "YouTube Music keeps this playlist itself. You can only change its songs."
+cannot_change = "{playlist} belongs to someone else, so you can't change it."
+deleted = "{playlist} is deleted."
+left = "{playlist} is out of your library."
+renamed = "It is called {name} now."
+created_with = '"{song}" is the first song of {playlist}.'
+created = "{playlist} is ready for its first song."
+shown_to_nobody = "Only you can see {playlist} now."
+shown_to_link = "Everyone who has the link can see {playlist} now."
+shown_to_everyone = "Everyone can see {playlist} now."
+
+# ---- The commands ----
+
+# What `ytm --help` and the tab key say about each command.
+[usage]
+about = "YouTube Music in your terminal"
+about_more = "Without a command, this opens the full-screen player. The commands control the same music from any terminal."
+credit = "Made by Arcphysx. Not affiliated with YouTube or Google."
+usage = "Usage:"
+commands = "Commands"
+arguments = "Arguments"
+options = "Options"
+help = "Print this help"
+help_command = "Print the help of a command"
+version = "Print the version"
+play = "Play a song, or continue after a pause"
+pause = "Pause the music"
+toggle = "Pause or continue"
+next = "Play the next song"
+prev = "Play the previous song"
+seek = "Jump to a time (90, 1:30) or by some seconds (+10, -10)"
+volume = "Print the volume or change it (40, +5, -5)"
+shuffle = "Shuffle the queue"
+repeat = "Switch between no repeat, repeat all and repeat one"
+search = "List matching songs"
+queue = "List the queue"
+lyrics = "Print the lyrics of the current song"
+like = "Like the song that is playing"
+like_song = "Like the best match for these words instead"
+unlike = "Take the like back"
+unlike_song = "Take it from the best match for these words instead"
+add = "Add the song that is playing to one of your playlists"
+add_song = "Add the best match for these words instead"
+remove = "Take the song that is playing out of one of your playlists"
+remove_song = "Take out the song with these words in its title or artist instead"
+playlists = "List your playlists, or change them"
+playlists_show = "List the songs of a playlist"
+playlists_create = "Make a new playlist that only you can see"
+playlists_rename = 'Give a playlist another name: rename "Road trip" "Trips"'
+playlists_share = 'Choose who can see a playlist: share "Road trip" link'
+playlists_with = "Only you, those who have the link, or everyone"
+playlists_delete = "Delete a playlist"
+playlist = "Play one of your playlists by name"
+theme = "Choose the colours of the player by name"
+themes = "List the themes, or make your own"
+themes_new = 'Start a theme of your own: new "My theme"'
+themes_author = "Who made it, under a name that everyone may see"
+themes_check = "See whether a theme is complete and easy to read"
+themes_file = "The name of your theme, or a file"
+language = "Choose the language by name, or auto for the one of this computer"
+languages = "List the languages, or add one"
+languages_new = "Start or correct a translation: new de"
+languages_code = "The code of the language, such as de or pt-BR"
+languages_check = "See whether a translation is complete and in order"
+languages_file = "The code of the language, or a file"
+status = "Print what is playing"
+status_json = "Print JSON, for scripts"
+login = "Sign in with Google, in your browser"
+login_paste = "Copy the sign-in from any browser instead"
+login_window = "Use ytmcli's own window, even if there is a browser for this"
+logout = "Sign out and forget the Google account"
+window = "Open YouTube Music itself in your browser"
+quit = "Stop the music and the background player"
+update = "Install the newest version of ytmcli"
+completions = "Let the tab key complete these commands in your shell"
+completions_shell = "Print the rules for this shell instead of setting it up"
+uninstall = "Remove ytmcli from this computer"
+yes = "Do not ask first"
+
+# What the commands answer.
+[commands]
+starting = "Starting YouTube Music…"
+no_browser_inside = "This version works without a browser. If you were signed in, run `ytm login` once more."
+liked = "{song} is in your Liked Music now."
+unliked = "{song} is no longer in your Liked Music."
+added = "{song} is in {playlist} now."
+taken_out = "{song} is out of {playlist}."
+seen_by_nobody = "only you can see it"
+seen_by_link = "everyone who has the link can see it"
+seen_by_everyone = "everyone can see it"
+created = "{playlist} is ready. Only you can see it."
+renamed = "{playlist} is called {name} now."
+shown_to_nobody = "Only you can see {playlist}."
+shown_to_link = "Everyone who has the link can see {playlist}."
+shown_to_everyone = "Everyone can see {playlist}."
+# Stands behind every question. The capital letter is what enter alone means. y works in every language.
+yes_or_no = "[y/N]"
+# Every answer that means yes, in small letters, with a space in between.
+yes = "y yes"
+delete_question = "Delete {playlist}? This can't be undone. Songs in it: {count}."
+nothing_changed = "Nothing has changed."
+deleted = "{playlist} is deleted."
+not_running = "ytmcli is not running."
+nothing_plays = "Nothing is playing."
+playing = "Playing: {song}"
+paused = "Paused: {song}"
+volume = "volume {volume}"
+repeat_all = "repeat all"
+repeat_one = "repeat one"
+loading = "YouTube Music is loading."
+guest = "Not signed in."
+premium = "Signed in, with YouTube Music Premium."
+signed_in = "Signed in."
+window_open = "The sign-in window is open."
+offline = "YouTube Music can't be reached."
+how_to_paste = """
+Your own browser can sign in for ytmcli:
+
+  1  Open a private window and sign in at https://music.youtube.com
+  2  Open the developer tools there, and their Network tab. Filter for "browse"
+  3  Click on Explore. Then right-click the new line and choose Copy > Copy as cURL
+     (on Windows: Copy as cURL (bash))
+  4  Close the window without signing out, or Google ends this sign-in soon
+
+Paste it here. For your safety, it stays invisible."""
+already_signed_in = "You are already signed in."
+now_signed_in = "You are signed in."
+window_opened = "Sign in inside the window that has opened. Half a minute later at most, it closes by itself."
+recommended = "(recommended)"
+choose_place = "Choose 1 or 2"
+now_signed_out = "You are signed out."
+not_signed_in = "You are not signed in."
+newest = "You have the newest version, {version}."
+installed = "ytmcli {version} is installed."
+engine_stopped = "The player engine has stopped."
+keeps_playing = "The music keeps playing. `ytm` brings this screen back, `ytm quit` stops it."
+
+# The commands about themes and languages.
+[own]
+themes_help = "`ytm theme <name>` chooses one, `ytm themes new <name>` starts your own."
+theme_kept = "{theme} it is. The player shows it when it opens the next time."
+theme_file = "Your theme is in {file}"
+theme_steps = """
+1. Choose it: press t in the player, or run `ytm theme {id}`.
+2. Change its colours in any editor. The player shows them as soon as you save.
+3. See whether everything is easy to read: `ytm themes check {id}`.
+4. Share it with everyone: {address}"""
+theme_in_order = "{theme} is in order. Share it with everyone: {address}"
+languages_help = "`ytm language <name>` chooses one, `ytm language auto` the one of this computer."
+languages_help_new = "`ytm languages new <code>` corrects one or adds yours."
+translated = "{percent}% translated"
+language_kept = "ytmcli speaks {language} now."
+language_file = "Your translation is in {file}"
+language_steps = """
+1. Choose it: press L in the player, or run `ytm language {id}`.
+2. Translate it in any editor. The player shows it as soon as you save.
+3. See whether everything is in order: `ytm languages check {id}`.
+4. Share it with everyone: {address}"""
+language_in_order = "{language} is in order. Share it with everyone: {address}"
+still_english = "Still in English: {texts}"
+
+[uninstall]
+nothing = "There is nothing to remove."
+intro = "This removes ytmcli from this computer:"
+stays = "Your Google account, your playlists and your music stay as they are."
+own_files = "What you have made yourself stays in {folder}."
+question = "Remove all of this?"
+nothing_removed = "Nothing was removed."
+done = "The tape is out. ytmcli is gone, and thank you for listening!"
+from_source = "This copy was built from its source. It stays in {folder}."
+also_holds = "{folder} stays, because it also holds: {files}"
+# What each entry in the list of traces is.
+keychain = "protects your Google sign-in"
+home = "your settings and your Google sign-in"
+cache = "things that can be downloaded again"
+leftovers = "left behind by the sign-in window"
+tab_key = "the lines for the tab key"
+sandbox = "for the sandbox of the sign-in window (asks for your password)"
+search_path = "the entry that finds ytm"
+command = "the command"
+app = "the app"
+temporary_files = "temporary files"
+in_keychain = '"{name}" in the macOS keychain'
+
+# `ytm completions`, which lets the tab key complete the commands.
+[shell]
+power_line = "Put this line into PowerShell's startup file, and the tab key completes ytm's commands:"
+power_file = "`notepad $PROFILE` opens that file. PowerShell only reads it if scripts are allowed."
+already = "The tab key already completes ytm's commands, thanks to {file}."
+done = "The tab key now completes ytm's commands in every new terminal. This is set in {file}."
+this_terminal = "To use it in this terminal as well, run: {command}"
+not_found = "Your shell does not find `ytm` yet, because this copy is not installed. Link to it:"
+
+# ---- What can go wrong ----
+
+# These follow "ytm: " or a colon, so they begin with a small letter and have no full stop.
+[errors]
+no_terminal = "the player needs a terminal. See `ytm --help`"
+nothing_plays = "nothing is playing"
+nothing_plays_hint = "nothing is playing. Try `ytm play <song>`"
+nothing_plays_song = "nothing is playing. Name a song with --song"
+no_songs = "no songs found"
+queue_empty = "the queue is empty"
+no_playlist = 'you have no playlist called "{name}"'
+several_playlists = '"{name}" fits several playlists: {playlists}'
+same_playlists = 'you have several playlists called "{name}". Choose one in the full-screen player'
+not_yours = "{playlist} is not yours, so it can't be changed"
+already_in = "{song} is already in {playlist}"
+not_in = "{song} is not in {playlist}"
+several_songs = '"{words}" fits several songs in {playlist}:'
+nobody_here = "nobody is here to confirm this. Add --yes to go ahead"
+seek_format = "use seconds, m:ss, or +10 and -10 to jump"
+volume_format = "use a number from 0 to 100, or +5 and -5 to change it"
+not_signed_in = "you are not signed in. The window was closed too early, or Google did not agree"
+offline = "YouTube Music can't be reached"
+neither = "that is neither 1 nor 2"
+choice_not_saved = "cannot save your choice"
+no_browser = "no browser has opened. The address is {address}"
+nothing_pasted = "nothing was pasted"
+built_from_source = "this copy was built from its source. Update that and build it again, or use the installer"
+# The engine is the program that plays in the background.
+odd_answer = "the engine gave an unexpected answer"
+unknown_message = "the engine sent something unknown: {reason}"
+no_answer = "YouTube Music did not answer"
+no_answer_macos_asks = "YouTube Music did not answer. If macOS asks for your password, choose Always Allow"
+lost = "lost the connection to the engine"
+engine_stopped = "the player engine stopped ({status})"
+engine_chosen = "It was {program}, because YTMCLI_ENGINE is set"
+engine_late = "the player engine did not start in time"
+engine_gone = "the engine has stopped"
+engine_stays = "the running engine does not quit"
+engine_missing = "the player engine is missing. `cargo build` makes it"
+engine_start = "cannot start the player engine at {program}"
+no_folder = "cannot create ytmcli's folder"
+no_log = "cannot write the engine's log"
+no_place = "cannot prepare the place for your sign-in"
+old_browser = "cannot remove the browser of the old version"
+keychain = "the keychain refused"
+# Updates.
+no_release = "no release was found"
+file_missing = "{file} is missing"
+releases_offline = "the releases can't be reached"
+odd_version = "the release has an unknown version"
+installing = "another ytmcli is already installing it"
+not_installed = "version {version} can't be installed"
+no_signature = "its signature can't be checked"
+not_signed = "ytmcli's author has not signed it, so it could be a fake"
+does_not_run = "it does not run on this computer"
+not_for_computer = "it is not available as {file}"
+broke_off = "the download broke off"
+damaged = "the download is damaged"
+not_unpacked = "the download can't be unpacked"
+# Lyrics.
+lrclib_offline = "LRCLIB can't be reached"
+lrclib_odd = "LRCLIB sent something unknown"
+# Uninstalling and the shell.
+updating = "ytmcli is being updated right now. Try again when that is done"
+stop_first = "the player has to stop first"
+not_removed = "cannot remove {name}"
+close_windows = "close all other windows with ytm first"
+run_yourself = "run this yourself: {command}"
+no_shell = "your shell is not zsh, bash or fish, so ytm can't complete commands in it"
+not_read = "cannot read {file}"
+not_changed = "cannot change {file}"
+# Themes and languages.
+no_theme = 'there is no theme called "{name}". There are: {names}'
+no_theme_file = 'there is no theme file called "{name}"'
+no_language = 'there is no language called "{name}". There are: {names}'
+no_language_file = 'there is no language file called "{name}"'
+no_code = '"{name}" is not the code of a language, such as de or pt-BR'
+no_letters = "the name needs a letter or a number"
+exists = "{file} exists already"
+not_ready = "{name} is not ready yet"
+# Mistakes in a command.
+unknown_command = "there is no command called '{name}'"
+unknown_option = "'{name}' is not expected here"
+missing = "something is missing: {names}"
+wrong_value = "'{value}' does not fit {name}"
+wrong_value_because = "'{value}' does not fit {name}: {reason}"
+conflict = "{name} does not go together with {others}"
+similar = "Did you mean '{name}'?"
+possible = "Possible: {values}"
+more_help = "`{command}` says more."
+
+# What `ytm themes check` finds.
+[theme]
+low_contrast = "{front} is hard to see on {back}: a contrast of {contrast}, and it needs {needed}"
+no_color = '"{text}" is not a colour like "#ff5cab"'
+name_length = "the name needs 1 to {longest} characters"
+line = "line {line}: {problem}"
+file_name = "the file has to be called {file}, like the theme"
+no_author = "the author has no name yet. Any name that everyone may see will do"
+sky_top = "the top of the sky"
+sky_horizon = "the horizon of the sky"
+
+# What `ytm languages check` finds.
+[language]
+unknown = "{text}: ytmcli has no such text"
+no_text = "{text}: this has to be a text in quotes"
+lacks = "{text}: {placeholder} is missing"
+invents = "{text}: {placeholder} has no meaning here"
+unprintable = "{text}: there is a character in it that can't be shown"
+one_line = "{text}: this has to be one line"
+too_long = "{text}: this has {columns} columns, and {limit} fit"
+no_name = "the language needs a name"
+file_name = "the file has to be called like the code of the language, such as de.toml or pt-BR.toml"
+nobody = "nobody is named as its translator yet. Any name that everyone may see will do"
+
+# What the engine and YouTube Music say. ytmcli finds these by their English text,
+# so what is in quotes here has to be the same as in crates/engine.
+[engine]
+offline = "YouTube Music can't be reached. Check your connection."
+refused = "YouTube Music refused this (error {code})"
+odd_answer = "YouTube Music gave an answer that ytmcli does not understand"
+not_let_in = "YouTube Music did not let ytmcli in"
+nothing_here = "YouTube Music showed nothing here"
+unknown_sign_in = "Google does not know this sign-in, or has ended it. Sign in again"
+no_sign_in_pasted = "this has no sign-in for YouTube Music in it"
+no_songs = "no songs found"
+nothing_plays = "nothing is playing"
+not_playable = "YouTube Music does not play this here: {reason}"
+no_format = "YouTube Music offers this song in no format that ytmcli can play"
+not_started = "YouTube Music did not start this. It may need Premium or a sign-in."
+last_song = "this is the last song in the queue"
+not_in_queue = "the queue has no such song"
+playlist_empty = "this playlist is empty"
+playlists_guest = "sign in to see your playlists"
+changes_guest = "sign in first. Playlists and likes need an account"
+no_lyrics = "YouTube Music has no lyrics for this song"
+already_in = "this song is already in there"
+not_done = "YouTube Music did not do this"
+not_done_because = "YouTube Music did not do this: {reason}"
+not_created = "YouTube Music did not make this playlist"
+no_name = "a playlist needs a name"
+bad_name = "YouTube Music allows no < or > in a name"
+long_name = "this name is too long. YouTube Music allows {count} characters"
+no_sound = "this computer has no sound output"
+sound_fails = "the sound output does not work: {reason}"
+no_window = "there is no sign-in window here. Use `ytm login --paste`"
+window_fails = "the sign-in window does not open: {reason}"
+window_packages = "the sign-in window needs WebKitGTK ({packages}). Or use `ytm login --paste`"
+window_sandbox = "the sign-in window needs a sandbox, which this system blocks. The installer can allow it. Or use `ytm login --paste`"
+window_closed = "the sign-in window does not open here. Or use `ytm login --paste`"

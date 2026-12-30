@@ -360,8 +360,10 @@ pub fn objection(answer: &Value) -> Option<String> {
     }
     let texts = ["dialogMessages", "responseText", "title"].into_iter().flat_map(|name| find_all(answer, name));
     let mut texts = texts.map(|found| list(Some(found)).first().unwrap_or(found)).map(|found| text(Some(found)));
-    let reason = texts.find(|text| !text.is_empty()).map(|text| format!(": {}", text.trim_end_matches('.')));
-    Some(format!("YouTube Music did not do this{}", reason.unwrap_or_default()))
+    Some(match texts.find(|text| !text.is_empty()) {
+        Some(reason) => format!("YouTube Music did not do this: {}", reason.trim_end_matches('.')),
+        None => "YouTube Music did not do this".into(),
+    })
 }
 
 /// Finds out which entry a song has become in a playlist.

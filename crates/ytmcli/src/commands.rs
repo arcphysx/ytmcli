@@ -4,22 +4,25 @@ use crate::{
     browser,
     engine::{self, Engine},
     keychain,
+    language::say,
+    lyrics::Words,
     paste::pasted,
-    settings::{PLACES, Settings},
-    ui::clock,
+    settings::{Settings, places},
+    ui::{clock, pad, wrap},
     update::{self, Installation},
     web,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::io::{IsTerminal, Write, stdin, stdout};
+use unicode_width::UnicodeWidthStr;
 use ytmcli_protocol::{
     Change, Command, EngineMessage, Player, Playlist, Queue, Repeat, Reply, Session, Track, Visibility, paths,
 };
 
 /// The engine, for commands that make no sense without music.
 fn running() -> Result<Engine> {
-    Engine::running()?.context("nothing is playing. Try `ytm play <song>`")
+    Engine::running()?.context(say::errors::nothing_plays_hint())
 }
 
 /// The engine, started if necessary.
@@ -27,9 +30,9 @@ fn started() -> Result<Engine> {
     if let Some(engine) = Engine::running()? {
         return Ok(engine);
     }
-    eprintln!("Starting YouTube Music…");
+    eprintln!("{}", say::commands::starting());
     if browser::was_here() {
-        eprintln!("This version works without a browser. If you were signed in, run `ytm login` once more.");
+        eprintln!("{}", say::commands::no_browser_inside());
     }
     Engine::start()
 }
@@ -41,21 +44,21 @@ pub fn send(command: Command) -> Result<()> {
 fn status_of(engine: &mut Engine) -> Result<(Session, Player)> {
     match engine.ask(Command::Status)? {
         Reply::Status { session, player } => Ok((session, player)),
-        _ => bail!("the engine gave an unexpected answer"),
+        _ => bail!(say::errors::odd_answer()),
     }
 }
 
 fn tracks_of(engine: &mut Engine, command: Command) -> Result<Vec<Track>> {
     match engine.ask(command)? {
         Reply::Tracks { tracks, .. } => Ok(tracks),
-        _ => bail!("the engine gave an unexpected answer"),
+        _ => bail!(say::errors::odd_answer()),
     }
 }
 
 fn playlists_of(engine: &mut Engine) -> Result<Vec<Playlist>> {
     match engine.ask(Command::Playlists)? {
         Reply::Playlists(playlists) => Ok(playlists),
-        _ => bail!("the engine gave an unexpected answer"),
+        _ => bail!(say::errors::odd_answer()),
     }
 }
 
@@ -77,7 +80,7 @@ pub fn play(query: &str) -> Result<()> {
     }
     let mut engine = started()?;
     let tracks = tracks_of(&mut engine, Command::Search(query.into()))?;
-    let track = tracks.first().context("no songs found")?;
+    let track = tracks.first().context(say::errors::no_songs())?;
     engine.ask(Command::PlayTrack { id: track.id.clone(), playlist: None })?;
     println!("► {}", describe(track));
     Ok(())
@@ -90,9 +93,9 @@ pub fn search(query: &str) -> Result<()> {
 
 pub fn queue() -> Result<()> {
     let Reply::Queue(Queue { tracks, current }) = running()?.ask(Command::Queue)? else {
-        bail!("the engine gave an unexpected answer")
+        bail!(say::errors::odd_answer())
     };
-    ensure!(!tracks.is_empty(), "the queue is empty");
+    ensure!(!tracks.is_empty(), say::errors::queue_empty());
     print_tracks(&tracks, current);
     Ok(())
 }
@@ -108,16 +111,16 @@ pub fn playlists() -> Result<()> {
 pub fn lyrics() -> Result<()> {
     let mut engine = running()?;
     let (_, player) = status_of(&mut engine)?;
-    let track = player.track.filter(|track| !track.id.is_empty()).context("nothing is playing")?;
+    let track = player.track.filter(|track| !track.id.is_empty()).context(say::errors::nothing_plays())?;
     let Reply::Lyrics(lyrics) = engine.ask(Command::Lyrics(track.id.clone()))? else {
-        bail!("the engine gave an unexpected answer")
+        bail!(say::errors::odd_answer())
     };
     println!("{}\n", describe(&track));
     for line in &lyrics.lines {
         println!("{line}");
     }
     if !lyrics.source.is_empty() {
-        println!("\n{}", lyrics.source);
+        println!("\n{}", Words::plain(&lyrics).source);
     }
     Ok(())
 }
@@ -126,8 +129,7 @@ pub fn lyrics() -> Result<()> {
 pub fn playlist(name: &str) -> Result<()> {
     let mut engine = started()?;
     let playlists = playlists_of(&mut engine)?;
-    let playlist =
-        find_playlist(&playlists, name).with_context(|| format!("you have no playlist called \"{name}\""))?;
+    let playlist = find_playlist(&playlists, name).with_context(|| say::errors::no_playlist(name))?;
     engine.ask(Command::PlayPlaylist(playlist.id.clone()))?;
     println!("► {}", playlist.title);
     Ok(())
@@ -152,20 +154,20 @@ fn the_playlist<'a>(playlists: impl IntoIterator<Item = &'a Playlist>, name: &st
     let same: Vec<_> = similar.iter().filter(|(title, _)| *title == wanted).collect();
     match (same.as_slice(), similar.as_slice()) {
         ([(_, playlist)], _) | ([], [(_, playlist)]) => Ok(playlist),
-        ([], []) => bail!("you have no playlist called \"{name}\""),
+        ([], []) => bail!(say::errors::no_playlist(name)),
         ([], _) => {
             let titles: Vec<_> = similar.iter().map(|(_, playlist)| playlist.title.as_str()).collect();
-            bail!("\"{name}\" fits several playlists: {}", titles.join(", "))
+            bail!(say::errors::several_playlists(name, titles.join(", ")))
         }
-        _ => bail!("you have several playlists called \"{name}\". Choose one in the full-screen player"),
+        _ => bail!(say::errors::same_playlists(name)),
     }
 }
 
 /// The best match for these words, or the song that is playing.
 fn the_song(engine: &mut Engine, words: Option<&str>) -> Result<Track> {
     let (song, problem) = match words {
-        Some(words) => (tracks_of(engine, Command::Search(words.into()))?.into_iter().next(), "no songs found"),
-        None => (status_of(engine)?.1.track, "nothing is playing. Name a song with --song"),
+        Some(words) => (tracks_of(engine, Command::Search(words.into()))?.into_iter().next(), say::errors::no_songs()),
+        None => (status_of(engine)?.1.track, say::errors::nothing_plays_song()),
     };
     song.filter(|song| !song.id.is_empty()).context(problem)
 }
@@ -173,7 +175,7 @@ fn the_song(engine: &mut Engine, words: Option<&str>) -> Result<Track> {
 fn open_playlist(engine: &mut Engine, id: &str) -> Result<(Option<Visibility>, Vec<Track>)> {
     match engine.ask(Command::OpenPlaylist(id.into()))? {
         Reply::Playlist { visibility, tracks, .. } => Ok((visibility, tracks)),
-        _ => bail!("the engine gave an unexpected answer"),
+        _ => bail!(say::errors::odd_answer()),
     }
 }
 
@@ -181,7 +183,7 @@ fn open_playlist(engine: &mut Engine, id: &str) -> Result<(Option<Visibility>, V
 fn own_playlist(engine: &mut Engine, name: &str) -> Result<(Playlist, Visibility, Vec<Track>)> {
     let playlist = the_playlist(&playlists_of(engine)?, name)?.clone();
     let (visibility, tracks) = open_playlist(engine, &playlist.id)?;
-    let visibility = visibility.with_context(|| format!("{} is not yours, so it can't be changed", playlist.title))?;
+    let visibility = visibility.with_context(|| say::errors::not_yours(&playlist.title))?;
     Ok((playlist, visibility, tracks))
 }
 
@@ -193,11 +195,8 @@ pub fn like(on: bool, song: Option<&str>) -> Result<()> {
     let mut engine = started()?;
     let song = the_song(&mut engine, song)?;
     change(&mut engine, Change::Like { song: song.id.clone(), on })?;
-    println!(
-        "{} {}",
-        describe(&song),
-        if on { "is in your Liked Music now." } else { "is no longer in your Liked Music." }
-    );
+    let song = describe(&song);
+    println!("{}", if on { say::commands::liked(song) } else { say::commands::unliked(song) });
     Ok(())
 }
 
@@ -205,13 +204,13 @@ pub fn add(playlist: &str, song: Option<&str>) -> Result<()> {
     let mut engine = started()?;
     let song = the_song(&mut engine, song)?;
     let Reply::Choices(choices) = engine.ask(Command::Choices(song.id.clone()))? else {
-        bail!("the engine gave an unexpected answer")
+        bail!(say::errors::odd_answer())
     };
     let Playlist { id, title, .. } = the_playlist(choices.iter().map(|choice| &choice.playlist), playlist)?;
     let is_there = choices.iter().any(|choice| choice.playlist.id == *id && choice.has_song);
-    ensure!(!is_there, "{} is already in {title}", describe(&song));
+    ensure!(!is_there, say::errors::already_in(describe(&song), title));
     change(&mut engine, Change::Add { playlist: id.clone(), song: song.id.clone() })?;
-    println!("{} is in {title} now.", describe(&song));
+    println!("{}", say::commands::added(describe(&song), title));
     Ok(())
 }
 
@@ -231,41 +230,41 @@ pub fn remove(playlist: &str, song: Option<&str>) -> Result<()> {
         found.retain(is_named);
     }
     let Some(song) = found.first() else {
-        bail!("{} is not in {title}", playing.as_ref().map_or_else(|| format!("\"{wanted}\""), describe))
+        let song = playing.as_ref().map_or_else(|| format!("\"{wanted}\""), describe);
+        bail!(say::errors::not_in(song, title))
     };
     if found.iter().any(|other| other.id != song.id) {
         let mut songs: Vec<_> = found.iter().map(|song| describe(song)).collect();
         songs.dedup();
-        bail!("\"{wanted}\" fits several songs in {title}:\n  {}", songs.join("\n  "))
+        bail!("{}\n  {}", say::errors::several_songs(wanted, title), songs.join("\n  "))
     }
     for Track { id, entry, .. } in &found {
         let (playlist, song, entry) = (playlist.id.clone(), id.clone(), entry.clone());
         change(&mut engine, Change::Remove { playlist, song, entry })?;
     }
-    println!("{} is out of {title}.", describe(song));
+    println!("{}", say::commands::taken_out(describe(song), title));
     Ok(())
 }
 
 pub fn show_playlist(name: &str) -> Result<()> {
     let mut engine = started()?;
     let playlists = playlists_of(&mut engine)?;
-    let playlist =
-        find_playlist(&playlists, name).with_context(|| format!("you have no playlist called \"{name}\""))?;
+    let playlist = find_playlist(&playlists, name).with_context(|| say::errors::no_playlist(name))?;
     let (visibility, tracks) = open_playlist(&mut engine, &playlist.id)?;
     let audience = match visibility {
-        Some(Visibility::Private) => "  ·  only you can see it",
-        Some(Visibility::Unlisted) => "  ·  everyone who has the link can see it",
-        Some(Visibility::Public) => "  ·  everyone can see it",
+        Some(Visibility::Private) => say::commands::seen_by_nobody(),
+        Some(Visibility::Unlisted) => say::commands::seen_by_link(),
+        Some(Visibility::Public) => say::commands::seen_by_everyone(),
         None => "",
     };
-    println!("{}{audience}", playlist.title);
+    println!("{}{}{audience}", playlist.title, if audience.is_empty() { "" } else { "  ·  " });
     print_tracks(&tracks, None);
     Ok(())
 }
 
 pub fn create_playlist(title: &str) -> Result<()> {
     change(&mut started()?, Change::Create { title: title.into(), song: None })?;
-    println!("{title} is ready. Only you can see it.");
+    println!("{}", say::commands::created(title));
     Ok(())
 }
 
@@ -273,7 +272,7 @@ pub fn rename_playlist(name: &str, title: &str) -> Result<()> {
     let mut engine = started()?;
     let (playlist, ..) = own_playlist(&mut engine, name)?;
     change(&mut engine, Change::Rename { playlist: playlist.id, title: title.into() })?;
-    println!("{} is called {title} now.", playlist.title);
+    println!("{}", say::commands::renamed(playlist.title, title));
     Ok(())
 }
 
@@ -283,35 +282,36 @@ pub fn show_playlist_to(name: &str, visibility: Visibility) -> Result<()> {
     if visibility != before {
         change(&mut engine, Change::ShowTo { playlist: playlist.id, visibility })?;
     }
-    let who = match visibility {
-        Visibility::Private => "Only you",
-        Visibility::Unlisted => "Everyone who has the link",
-        Visibility::Public => "Everyone",
+    let title = playlist.title;
+    let news = match visibility {
+        Visibility::Private => say::commands::shown_to_nobody(title),
+        Visibility::Unlisted => say::commands::shown_to_link(title),
+        Visibility::Public => say::commands::shown_to_everyone(title),
     };
-    println!("{who} can see {}.", playlist.title);
+    println!("{news}");
     Ok(())
+}
+
+/// Asks a question that only a clear yes answers.
+pub fn confirm(question: &str) -> Result<bool> {
+    ensure!(stdin().is_terminal(), say::errors::nobody_here());
+    print!("{question} {} ", say::commands::yes_or_no());
+    stdout().flush()?;
+    let mut answer = String::new();
+    stdin().read_line(&mut answer)?;
+    let answer = answer.trim().to_lowercase();
+    Ok(answer == "y" || say::commands::yes().split_whitespace().any(|yes| yes == answer))
 }
 
 pub fn delete_playlist(name: &str, is_sure: bool) -> Result<()> {
     let mut engine = started()?;
     let (Playlist { id, title, .. }, _, tracks) = own_playlist(&mut engine, name)?;
-    if !is_sure {
-        let count = tracks.len();
-        ensure!(stdin().is_terminal(), "nobody is here to confirm this. Add --yes to go ahead");
-        print!(
-            "Delete {title} with {count} {}? This can't be undone. [y/N] ",
-            if count == 1 { "song" } else { "songs" }
-        );
-        stdout().flush()?;
-        let mut answer = String::new();
-        stdin().read_line(&mut answer)?;
-        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
-            println!("Nothing has changed.");
-            return Ok(());
-        }
+    if !is_sure && !confirm(&say::commands::delete_question(&title, tracks.len()))? {
+        println!("{}", say::commands::nothing_changed());
+        return Ok(());
     }
     change(&mut engine, Change::Delete { playlist: id })?;
-    println!("{title} is deleted.");
+    println!("{}", say::commands::deleted(title));
     Ok(())
 }
 
@@ -336,7 +336,7 @@ pub fn parse_seek(text: &str) -> Result<Seek, String> {
     };
     let parts: Option<Vec<u32>> =
         time.split(':').map(|part| part.parse().ok().filter(|_| !part.starts_with('+'))).collect();
-    let parts = parts.filter(|parts| parts.len() <= 3).ok_or("use seconds, m:ss, or +10 and -10 to jump")?;
+    let parts = parts.filter(|parts| parts.len() <= 3).ok_or_else(say::errors::seek_format)?;
     let seconds = parts.into_iter().fold(0.0, |total, part| total * 60.0 + f64::from(part));
     Ok(sign.map_or(Seek::To(seconds), |sign| Seek::By(sign * seconds)))
 }
@@ -349,10 +349,14 @@ pub enum Volume {
 
 /// Reads `40`, `+5` or `-5`.
 pub fn parse_volume(text: &str) -> Result<Volume, String> {
-    let number: i16 = text.parse().map_err(|_| "use a number from 0 to 100, or +5 and -5 to change it")?;
+    let number: i16 = text.parse().map_err(|_| say::errors::volume_format())?;
     match text.starts_with(['+', '-']) {
         true => Ok(Volume::By(number.clamp(-100, 100))),
-        false => u8::try_from(number).ok().filter(|to| *to <= 100).map(Volume::To).ok_or_else(|| "use 0 to 100".into()),
+        false => u8::try_from(number)
+            .ok()
+            .filter(|to| *to <= 100)
+            .map(Volume::To)
+            .ok_or_else(|| say::errors::volume_format().into()),
     }
 }
 
@@ -360,7 +364,7 @@ pub fn parse_volume(text: &str) -> Result<Volume, String> {
 pub fn volume(change: Option<Volume>) -> Result<()> {
     let mut engine = running()?;
     let (_, player) = status_of(&mut engine)?;
-    ensure!(player.track.is_some(), "nothing is playing");
+    ensure!(player.track.is_some(), say::errors::nothing_plays());
     let volume = match change {
         None => player.volume,
         Some(Volume::To(volume)) => volume,
@@ -375,7 +379,8 @@ pub fn volume(change: Option<Volume>) -> Result<()> {
 
 pub fn status(as_json: bool) -> Result<()> {
     let Some(mut engine) = Engine::running()? else {
-        println!("{}", if as_json { json!({ "running": false }).to_string() } else { "ytmcli is not running.".into() });
+        let nothing = json!({ "running": false }).to_string();
+        println!("{}", if as_json { &nothing } else { say::commands::not_running() });
         return Ok(());
     };
     let (session, player) = status_of(&mut engine)?;
@@ -389,47 +394,39 @@ pub fn status(as_json: bool) -> Result<()> {
         return Ok(());
     }
     match &player.track {
-        None => println!("Nothing is playing."),
+        None => println!("{}", say::commands::nothing_plays()),
         Some(track) => {
-            println!("{}: {}", if player.playing { "Playing" } else { "Paused" }, describe(track));
+            let song = describe(track);
+            println!("{}", if player.playing { say::commands::playing(song) } else { say::commands::paused(song) });
+            let time = format!("{} / {}", clock(player.position), clock(player.duration));
             let repeat = match player.repeat {
-                Some(Repeat::All) => ", repeat all",
-                Some(Repeat::One) => ", repeat one",
-                _ => "",
+                Some(Repeat::All) => Some(say::commands::repeat_all().to_owned()),
+                Some(Repeat::One) => Some(say::commands::repeat_one().to_owned()),
+                _ => None,
             };
-            println!("{} / {}, volume {}{repeat}", clock(player.position), clock(player.duration), player.volume);
+            let state = [Some(time), Some(say::commands::volume(player.volume)), repeat];
+            println!("{}", state.into_iter().flatten().collect::<Vec<_>>().join(", "));
         }
     }
     println!(
         "{}",
         match session {
-            Session::Loading => "YouTube Music is loading.",
-            Session::SignedOut => "Not signed in.",
-            Session::SignedIn { premium: true } => "Signed in, with YouTube Music Premium.",
-            Session::SignedIn { premium: false } => "Signed in.",
-            Session::WindowOpen => "The sign-in window is open.",
-            Session::Offline => "YouTube Music can't be reached.",
+            Session::Loading => say::commands::loading(),
+            Session::SignedOut => say::commands::guest(),
+            Session::SignedIn { premium: true } => say::commands::premium(),
+            Session::SignedIn { premium: false } => say::commands::signed_in(),
+            Session::WindowOpen => say::commands::window_open(),
+            Session::Offline => say::commands::offline(),
         }
     );
     Ok(())
 }
 
-const HOW_TO_PASTE: &str = "\
-Your own browser can sign in for ytmcli:
-
-  1  Open a private window and sign in at https://music.youtube.com
-  2  Open the developer tools there, and their Network tab. Filter for \"browse\"
-  3  Click on Explore. Then right-click the new line and choose Copy > Copy as cURL
-     (on Windows: Copy as cURL (bash))
-  4  Close the window without signing out, or Google ends this sign-in soon
-
-Paste it here. For your safety, it stays invisible.";
-
 /// Signs in, in a browser or a window, or with what the user has copied.
 pub fn login(paste: bool, in_own_window: bool) -> Result<()> {
     let mut engine = started()?;
     if matches!(engine.wait_until_loaded()?, Session::SignedIn { .. }) {
-        println!("You are already signed in.");
+        println!("{}", say::commands::already_signed_in());
         return Ok(());
     }
     if keychain::EXISTS && stdin().is_terminal() && stdout().is_terminal() && choose_place()? {
@@ -439,22 +436,22 @@ pub fn login(paste: bool, in_own_window: bool) -> Result<()> {
         engine.wait_until_loaded()?;
     }
     if paste {
-        let text = pasted(HOW_TO_PASTE)?;
+        let text = pasted(say::commands::how_to_paste())?;
         engine.ask(Command::SignInWith(text))?;
-        println!("You are signed in.");
+        println!("{}", say::commands::now_signed_in());
         return Ok(());
     }
     engine.ask(Command::SignIn { in_own_window })?;
-    println!("Sign in inside the window that has opened. Half a minute later at most, it closes by itself.");
+    println!("{}", say::commands::window_opened());
     engine.wait_forever()?;
     loop {
         match engine.next()? {
-            EngineMessage::Session(Session::SignedIn { .. }) => break println!("You are signed in."),
+            EngineMessage::Session(Session::SignedIn { .. }) => break println!("{}", say::commands::now_signed_in()),
             // This is only news once the window has closed.
             EngineMessage::Session(Session::SignedOut) => {
-                bail!("you are not signed in. The window was closed too early, or Google did not agree")
+                bail!(say::errors::not_signed_in())
             }
-            EngineMessage::Session(Session::Offline) => bail!("YouTube Music can't be reached"),
+            EngineMessage::Session(Session::Offline) => bail!(say::errors::offline()),
             _ => {}
         }
     }
@@ -464,12 +461,14 @@ pub fn login(paste: bool, in_own_window: bool) -> Result<()> {
 /// Asks where the sign-in is kept. Returns whether that is new.
 fn choose_place() -> Result<bool> {
     let mut settings = Settings::load();
-    println!("Where should ytmcli keep your Google sign-in?\n");
-    for (number, (name, about)) in (1..).zip(PLACES) {
-        let note = if number == 1 { " (recommended)" } else { "" };
-        println!("  {number}  {name}{note}\n     {}\n     {}\n", about[0], about[1]);
+    println!("{}\n", say::keychain::question());
+    for (number, (name, about)) in (1..).zip(places()) {
+        let note = if number == 1 { say::commands::recommended() } else { "" };
+        println!("  {number}  {name} {note}");
+        wrap(about, 70).iter().for_each(|row| println!("     {row}"));
+        println!();
     }
-    print!("Choose 1 or 2 [{}]: ", if settings.keychain { 2 } else { 1 });
+    print!("{} [{}]: ", say::commands::choose_place(), if settings.keychain { 2 } else { 1 });
     stdout().flush()?;
     let mut answer = String::new();
     stdin().read_line(&mut answer)?;
@@ -477,12 +476,12 @@ fn choose_place() -> Result<bool> {
         "" => settings.keychain,
         "1" => false,
         "2" => true,
-        _ => bail!("that is neither 1 nor 2"),
+        _ => bail!(say::errors::neither()),
     };
     let is_new = in_keychain != settings.keychain;
     if is_new {
         settings.keychain = in_keychain;
-        settings.save().context("cannot save your choice")?;
+        settings.save().context(say::errors::choice_not_saved())?;
     }
     Ok(is_new)
 }
@@ -491,16 +490,16 @@ fn choose_place() -> Result<bool> {
 pub fn logout() -> Result<()> {
     if paths::session()?.exists() || browser::was_here() {
         engine::forget()?;
-        println!("You are signed out.");
+        println!("{}", say::commands::now_signed_out());
     } else {
-        println!("You are not signed in.");
+        println!("{}", say::commands::not_signed_in());
     }
     Ok(())
 }
 
 /// Opens YouTube Music itself, in the user's own browser.
 pub fn window() -> Result<()> {
-    ensure!(web::show(web::MUSIC), "no browser has opened. The address is {}", web::MUSIC);
+    ensure!(web::show(web::MUSIC), say::errors::no_browser(web::MUSIC));
     Ok(())
 }
 
@@ -510,26 +509,27 @@ pub fn quit() -> Result<()> {
 
 /// Installs the newest version.
 pub fn update() -> Result<()> {
-    let installation = Installation::find()
-        .context("this copy was built from its source. Update that and build it again, or use the installer")?;
+    let installation = Installation::find().context(say::errors::built_from_source())?;
     let Some(version) = update::newest()? else {
-        println!("You have the newest version, {}.", env!("CARGO_PKG_VERSION"));
+        println!("{}", say::commands::newest(env!("CARGO_PKG_VERSION")));
         return Ok(());
     };
     let in_use = Engine::running()?.map(|engine| engine.release).unwrap_or_default();
     let mut is_line_open = false;
+    let downloading = say::update::downloading(version);
     let result = installation.install(version, &in_use, |percent| {
         is_line_open = percent < 100;
         match percent {
-            100 => eprintln!("\rUnpacking version {version}…       "),
-            _ => eprint!("\rDownloading version {version}… {percent}%"),
+            // Longer than what it replaces.
+            100 => eprintln!("\r{}       ", pad(&say::update::unpacking(version), downloading.width())),
+            _ => eprint!("\r{downloading} {percent}%"),
         }
     });
     if is_line_open {
         eprintln!();
     }
     result?;
-    println!("ytmcli {version} is installed.");
+    println!("{}", say::commands::installed(version));
     Ok(())
 }
 

@@ -7,9 +7,19 @@ from before.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-30)
+
 - **ytmcli runs on Windows**, with the same player and commands as on macOS and Linux. One
   line in PowerShell installs it: the README has it. The media keys work, and the song
   is in the volume panel. It needs Windows 10 (version 1803 or newer) or Windows 11.
+- **ytmcli speaks seven languages**: English, Spanish, French, Indonesian, Portuguese
+  (Brazil), Russian and Chinese (Simplified). It takes the language of your computer.
+  `L` in the player or `ytm language` choose another one, and `ytm language english` is
+  the way back if you liked it as it was.
+- These translations come from a computer. If you speak one of the languages, you can
+  correct it, and everybody can add another one with `ytm languages new`.
+- Mistakes in a command are explained in simpler words.
+- On a Russian keyboard, the keys of the player work without switching to English letters.
 
 ## 0.4.0 (2026-12-30)
 

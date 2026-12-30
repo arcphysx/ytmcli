@@ -1,6 +1,7 @@
 //! Finds and removes entries in the macOS keychain. Neither makes macOS ask for
 //! a password. Only the engine reads them.
 
+use crate::language::say;
 use anyhow::{Result, ensure};
 use std::process::{Command, Stdio};
 use ytmcli_protocol::paths;
@@ -14,7 +15,7 @@ pub fn has(entry: [&str; 2]) -> bool {
 }
 
 pub fn remove(entry: [&str; 2]) -> Result<()> {
-    ensure!(run("delete-generic-password", entry)?, "the keychain refused");
+    ensure!(run("delete-generic-password", entry)?, say::errors::keychain());
     Ok(())
 }
 

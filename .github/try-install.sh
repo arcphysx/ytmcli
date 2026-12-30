@@ -6,6 +6,8 @@
 # So it changes files of the repository, and it is meant for GitHub's computers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# ytmcli answers in the language of the computer, and this looks for English words.
+export LC_ALL=C
 
 fail() {
   printf 'try-install: %s\n' "$*" >&2

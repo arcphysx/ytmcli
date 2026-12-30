@@ -1,8 +1,9 @@
 //! The stage: lyrics in front of a neon night.
 
-use super::{BARS, Canvas, cut_end, dots::Dots};
+use super::{BARS, Canvas, cut_end, dots::Dots, wrap};
 use crate::{
     app::{Action, TargetKind},
+    language::say,
     lyrics::Words,
     motion::BANDS,
     songbook::Search,
@@ -145,12 +146,12 @@ impl Canvas<'_> {
     fn no_words(&mut self, area: Rect) {
         let songbook = &self.app.songbook;
         let (text, more) = match (&self.app.player.track, &songbook.search) {
-            (None, _) => ("Play a song to sing along.".into(), ""),
-            (_, Search::NotAsked) => ("Waiting for the song…".into(), ""),
-            (_, Search::Waiting) => (format!("{} Looking for the lyrics…", self.spinner()), ""),
+            (None, _) => (say::lyrics::nothing_plays().into(), ""),
+            (_, Search::NotAsked) => (say::lyrics::waiting().into(), ""),
+            (_, Search::Waiting) => (format!("{} {}", self.spinner(), say::lyrics::looking()), ""),
             (_, Search::Done) => match &songbook.problem {
-                Some(reason) => (format!("{reason}."), "Press 4 to try again."),
-                None => ("There are no lyrics for this song.".into(), "Neither LRCLIB nor YouTube Music has any."),
+                Some(reason) => (format!("{reason}."), say::lyrics::try_again()),
+                None => (say::lyrics::none().into(), say::lyrics::none_about()),
             },
         };
         let y = area.y + area.height / 2;
@@ -175,12 +176,12 @@ impl Canvas<'_> {
     fn page(&mut self, area: Rect, words: &Words) {
         let width = usize::from(area.width.saturating_sub(4)).max(10);
         let notice = match &self.app.songbook.problem {
-            None => "Timing is not available for this song, so the lyrics won't follow the music.".to_owned(),
-            Some(reason) => format!("{reason}, so the lyrics won't follow the music. Press 4 to try again."),
+            None => say::lyrics::no_timing().to_owned(),
+            Some(reason) => say::lyrics::no_timing_because(reason),
         };
         // The notice stays while the words move below it.
         let mut y = area.y;
-        let hint = "Scroll with ↑ ↓ or the mouse.".to_owned();
+        let hint = say::lyrics::scroll().to_owned();
         let notice = wrap(&notice, width).into_iter().map(|row| (row, self.theme.warning));
         for (row, color) in notice.chain([(hint, self.theme.muted)]) {
             if y < area.bottom() {
@@ -321,48 +322,10 @@ fn scatter(number: u32) -> u32 {
     mixed ^ (mixed >> 16)
 }
 
-/// Splits a text into parts that fit, at spaces where possible.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    let (mut row, mut used) = (String::new(), 0);
-    for word in text.split_inclusive(' ') {
-        if used + word.trim_end().width() > width && !row.is_empty() {
-            rows.push(std::mem::take(&mut row));
-            used = 0;
-        }
-        for character in word.chars() {
-            let size = character.width().unwrap_or_default();
-            // The space after a word may stick out, because nobody sees it.
-            if used + size > width && character != ' ' {
-                rows.push(std::mem::take(&mut row));
-                used = 0;
-            }
-            row.push(character);
-            used += size;
-        }
-    }
-    rows.push(row);
-    rows
-}
-
 /// The song that the lyrics screen shows, for its title.
 pub(super) fn heading(track: Option<&Track>) -> String {
     match track {
-        Some(track) if !track.title.is_empty() => format!(" SING ALONG · {} ", track.title),
-        _ => " SING ALONG ".into(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_lines_break_between_words() {
-        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
-        assert_eq!(wrap("short", 8), ["short"]);
-        assert_eq!(wrap("", 8), [""]);
-        assert_eq!(wrap("a abcdefghijk b", 5), ["a ", "abcde", "fghij", "k b"]);
-        assert_eq!(wrap("歌詞が長い", 4), ["歌詞", "が長", "い"]);
+        Some(track) if !track.title.is_empty() => format!(" {} · {} ", say::lyrics::title(), track.title),
+        _ => format!(" {} ", say::lyrics::title()),
     }
 }

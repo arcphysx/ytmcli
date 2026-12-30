@@ -9,11 +9,14 @@ mod engine;
 mod images;
 mod input;
 mod keychain;
+mod language;
+mod languages;
 mod lyrics;
 mod motion;
 mod paste;
 mod path;
 mod settings;
+mod shelf;
 mod shell;
 mod songbook;
 mod theme;
@@ -23,11 +26,14 @@ mod tui;
 mod ui;
 mod uninstall;
 mod update;
+mod usage;
 mod web;
 
 use anyhow::{Result, ensure};
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, ValueHint};
 use commands::{Seek, Volume};
+use language::say;
+use settings::Settings;
 use shell::Shell;
 use std::{
     io::{IsTerminal, stdin, stdout},
@@ -36,17 +42,16 @@ use std::{
 use update::Installation;
 use ytmcli_protocol::{Command, Visibility};
 
-/// YouTube Music in your terminal.
-///
-/// Without a command, this opens the full-screen player. The commands control
-/// the same music from any terminal.
+/// What can be typed behind `ytm`. The language is known before anything asks for this.
 #[derive(Parser)]
 #[command(
     name = "ytmcli",
     bin_name = "ytm",
     version,
     long_version = long_version(),
-    after_help = "Made by Arcphysx. Not affiliated with YouTube or Google."
+    about = say::usage::about(),
+    long_about = format!("{}\n\n{}", say::usage::about(), say::usage::about_more()),
+    after_help = say::usage::credit()
 )]
 struct Arguments {
     #[command(subcommand)]
@@ -55,187 +60,196 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Task {
-    /// Play a song, or continue after a pause
+    #[command(about = say::usage::play())]
     Play {
         #[arg(value_hint = ValueHint::Other)]
         query: Vec<String>,
     },
-    /// Pause the music
+    #[command(about = say::usage::pause())]
     Pause,
-    /// Pause or continue
+    #[command(about = say::usage::toggle())]
     Toggle,
-    /// Play the next song
+    #[command(about = say::usage::next())]
     Next,
-    /// Play the previous song
-    #[command(visible_alias = "previous")]
+    #[command(about = say::usage::prev(), visible_alias = "previous")]
     Prev,
-    /// Jump to a time (90, 1:30) or by some seconds (+10, -10)
+    #[command(about = say::usage::seek())]
     Seek {
         #[arg(allow_hyphen_values = true, value_parser = commands::parse_seek, value_hint = ValueHint::Other)]
         target: Seek,
     },
-    /// Print the volume or change it (40, +5, -5)
+    #[command(about = say::usage::volume())]
     Volume {
         #[arg(allow_hyphen_values = true, value_parser = commands::parse_volume, value_hint = ValueHint::Other)]
         change: Option<Volume>,
     },
-    /// Shuffle the queue
+    #[command(about = say::usage::shuffle())]
     Shuffle,
-    /// Switch between no repeat, repeat all and repeat one
+    #[command(about = say::usage::repeat())]
     Repeat,
-    /// List matching songs
+    #[command(about = say::usage::search())]
     Search {
         #[arg(required = true, value_hint = ValueHint::Other)]
         query: Vec<String>,
     },
-    /// List the queue
+    #[command(about = say::usage::queue())]
     Queue,
-    /// Print the lyrics of the current song
+    #[command(about = say::usage::lyrics())]
     Lyrics,
-    /// Like the song that is playing
+    #[command(about = say::usage::like())]
     Like {
-        /// Like the best match for these words instead
-        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        #[arg(help = say::usage::like_song(), short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
         song: Option<String>,
     },
-    /// Take the like back
+    #[command(about = say::usage::unlike())]
     Unlike {
-        /// Take it from the best match for these words instead
-        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        #[arg(help = say::usage::unlike_song(), short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
         song: Option<String>,
     },
-    /// Add the song that is playing to one of your playlists
+    #[command(about = say::usage::add())]
     Add {
         #[arg(required = true, value_hint = ValueHint::Other)]
         playlist: Vec<String>,
-        /// Add the best match for these words instead
-        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        #[arg(help = say::usage::add_song(), short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
         song: Option<String>,
     },
-    /// Take the song that is playing out of one of your playlists
+    #[command(about = say::usage::remove())]
     Remove {
         #[arg(required = true, value_hint = ValueHint::Other)]
         playlist: Vec<String>,
-        /// Take out the song with these words in its title or artist instead
-        #[arg(short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
+        #[arg(help = say::usage::remove_song(), short, long, value_name = "WORDS", value_hint = ValueHint::Other)]
         song: Option<String>,
     },
-    /// List your playlists, or change them
-    #[command(args_conflicts_with_subcommands = true)]
+    #[command(about = say::usage::playlists(), args_conflicts_with_subcommands = true)]
     Playlists {
         #[command(subcommand)]
         task: Option<PlaylistTask>,
     },
-    /// Play one of your playlists by name
+    #[command(about = say::usage::playlist())]
     Playlist {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
     },
-    /// Choose the colours of the player by name
+    #[command(about = say::usage::theme())]
     Theme {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
     },
-    /// List the themes, or make your own
-    #[command(args_conflicts_with_subcommands = true)]
+    #[command(about = say::usage::themes(), args_conflicts_with_subcommands = true)]
     Themes {
         #[command(subcommand)]
         task: Option<ThemeTask>,
     },
-    /// Print what is playing
+    #[command(about = say::usage::language())]
+    Language {
+        #[arg(required = true, value_hint = ValueHint::Other)]
+        name: Vec<String>,
+    },
+    #[command(about = say::usage::languages(), args_conflicts_with_subcommands = true)]
+    Languages {
+        #[command(subcommand)]
+        task: Option<LanguageTask>,
+    },
+    #[command(about = say::usage::status())]
     Status {
-        /// Print JSON, for scripts
-        #[arg(long)]
+        #[arg(help = say::usage::status_json(), long)]
         json: bool,
     },
-    /// Sign in with Google, in your browser
+    #[command(about = say::usage::login())]
     Login {
-        /// Copy the sign-in from any browser instead
-        #[arg(long)]
+        #[arg(help = say::usage::login_paste(), long)]
         paste: bool,
-        /// Use ytmcli's own window, even if there is a browser for this
-        #[arg(long, conflicts_with = "paste")]
+        #[arg(help = say::usage::login_window(), long, conflicts_with = "paste")]
         window: bool,
     },
-    /// Sign out and forget the Google account
+    #[command(about = say::usage::logout())]
     Logout,
-    /// Open YouTube Music itself in your browser
+    #[command(about = say::usage::window())]
     Window,
-    /// Stop the music and the background player
+    #[command(about = say::usage::quit())]
     Quit,
-    /// Install the newest version of ytmcli
+    #[command(about = say::usage::update())]
     Update,
-    /// Let the tab key complete these commands in your shell
+    #[command(about = say::usage::completions())]
     Completions {
-        /// Print the rules for this shell instead of setting it up
+        #[arg(help = say::usage::completions_shell())]
         shell: Option<Shell>,
     },
-    /// Remove ytmcli from this computer
+    #[command(about = say::usage::uninstall())]
     Uninstall {
-        /// Do not ask first
-        #[arg(short, long)]
+        #[arg(help = say::usage::yes(), short, long)]
         yes: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum PlaylistTask {
-    /// List the songs of a playlist
+    #[command(about = say::usage::playlists_show())]
     Show {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
     },
-    /// Make a new playlist that only you can see
+    #[command(about = say::usage::playlists_create())]
     Create {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
     },
-    /// Give a playlist another name: rename "Road trip" "Trips"
+    #[command(about = say::usage::playlists_rename())]
     Rename {
         #[arg(value_hint = ValueHint::Other)]
         name: String,
         #[arg(value_hint = ValueHint::Other)]
         new_name: String,
     },
-    /// Choose who can see a playlist: share "Road trip" link
+    #[command(about = say::usage::playlists_share())]
     Share {
         #[arg(value_hint = ValueHint::Other)]
         name: String,
+        #[arg(help = say::usage::playlists_with())]
         with: Audience,
     },
-    /// Delete a playlist
+    #[command(about = say::usage::playlists_delete())]
     Delete {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
-        /// Do not ask first
-        #[arg(short, long)]
+        #[arg(help = say::usage::yes(), short, long)]
         yes: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum ThemeTask {
-    /// Start a theme of your own: new "My theme"
+    #[command(about = say::usage::themes_new())]
     New {
         #[arg(required = true, value_hint = ValueHint::Other)]
         name: Vec<String>,
-        /// Who made it, under a name that everyone may see
-        #[arg(long, value_hint = ValueHint::Other)]
+        #[arg(help = say::usage::themes_author(), long, value_hint = ValueHint::Other)]
         author: Option<String>,
     },
-    /// See whether a theme is complete and easy to read
+    #[command(about = say::usage::themes_check())]
     Check {
-        /// The name of your theme, or a file
-        #[arg(value_hint = ValueHint::FilePath)]
+        #[arg(help = say::usage::themes_file(), value_hint = ValueHint::FilePath)]
         theme: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum LanguageTask {
+    #[command(about = say::usage::languages_new())]
+    New {
+        #[arg(help = say::usage::languages_code(), value_hint = ValueHint::Other)]
+        code: String,
+    },
+    #[command(about = say::usage::languages_check())]
+    Check {
+        #[arg(help = say::usage::languages_file(), value_hint = ValueHint::FilePath)]
+        language: String,
     },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Audience {
-    /// Only you
     Nobody,
-    /// Everyone who has the link
     Link,
     Everyone,
 }
@@ -247,7 +261,10 @@ fn long_version() -> String {
 }
 
 fn main() -> ExitCode {
-    match run(Arguments::parse()) {
+    language::start(&Settings::load().language);
+    let arguments = usage::translated(Arguments::command());
+    let arguments = arguments.try_get_matches().and_then(|found| Arguments::from_arg_matches(&found));
+    match run(arguments.unwrap_or_else(|error| usage::explain(&error))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("ytm: {error:#}");
@@ -297,6 +314,10 @@ fn run(arguments: Arguments) -> Result<()> {
             themes::create(&name.join(" "), author.as_deref())
         }
         Task::Themes { task: Some(ThemeTask::Check { theme }) } => themes::check(&theme),
+        Task::Language { name } => languages::choose(&name.join(" ")),
+        Task::Languages { task: None } => languages::list(),
+        Task::Languages { task: Some(LanguageTask::New { code }) } => languages::create(&code),
+        Task::Languages { task: Some(LanguageTask::Check { language }) } => languages::check(&language),
         Task::Status { json } => commands::status(json),
         Task::Login { paste, window } => commands::login(paste, window),
         Task::Logout => commands::logout(),
@@ -305,7 +326,7 @@ fn run(arguments: Arguments) -> Result<()> {
         Task::Update => commands::update(),
         Task::Completions { shell: None } => shell::set_up(),
         Task::Completions { shell: Some(shell) } => {
-            print!("{}", shell.rules(&Arguments::command()));
+            print!("{}", shell.rules(&usage::translated(Arguments::command())));
             Ok(())
         }
         Task::Uninstall { yes } => uninstall::uninstall(yes),
@@ -313,7 +334,7 @@ fn run(arguments: Arguments) -> Result<()> {
 }
 
 fn full_screen() -> Result<()> {
-    ensure!(stdin().is_terminal() && stdout().is_terminal(), "the player needs a terminal. See `ytm --help`");
+    ensure!(stdin().is_terminal() && stdout().is_terminal(), say::errors::no_terminal());
     let installation = Installation::find();
     if let Some(message) = tui::run(installation)? {
         println!("{message}");

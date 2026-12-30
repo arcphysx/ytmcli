@@ -2,14 +2,13 @@
 //! fills them: the ones in the `themes` folder of the project are part of this
 //! program, and people can put their own into [`paths::themes`].
 
+use crate::{
+    language::say,
+    shelf::{Kind, Shelf, describe},
+};
 use ratatui::{buffer::Buffer, style::Color};
 use serde::{Deserialize, Deserializer, de::Error};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    rc::Rc,
-    time::SystemTime,
-};
+use std::{io, path::PathBuf};
 use ytmcli_protocol::{clean_text, paths};
 
 /// The one that ytmcli starts with.
@@ -107,7 +106,7 @@ impl<'de> Deserialize<'de> for Hex {
         let text = String::deserialize(deserializer)?;
         let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6 && !digits.starts_with('+'));
         let number = digits.and_then(|digits| u32::from_str_radix(digits, 16).ok());
-        let problem = || Error::custom(format!("\"{}\" is not a colour like \"#ff5cab\"", clean_text(&text)));
+        let problem = || Error::custom(say::theme::no_color(clean_text(&text)));
         number.map(|number| Self(rgb(number))).ok_or_else(problem)
     }
 }
@@ -121,7 +120,7 @@ impl Theme {
         let File { name, author, about, colors, .. } = toml::from_str(text)?;
         let [name, author, about] = [name, author, about].map(|text| clean_text(&text));
         if name.is_empty() || name.chars().count() > LONGEST_NAME {
-            return Err(Error::custom(format!("the name needs 1 to {LONGEST_NAME} characters")));
+            return Err(Error::custom(say::theme::name_length(LONGEST_NAME)));
         }
         let plain = |hex: Hex| hex.0;
         let or = |hex: Option<Hex>, other: Color| hex.map_or(other, plain);
@@ -177,13 +176,13 @@ impl Theme {
             ("ink", self.ink, "key", self.key, 4.5),
             ("ink", self.ink, "key_hover", self.key_hover, 4.5),
             ("ink", self.ink, "gold", self.gold[0], 4.5),
-            ("text", self.text, "the top of the sky", self.sky[0], 4.5),
-            ("text", self.text, "the horizon of the sky", self.sky[1], 4.5),
+            ("text", self.text, say::theme::sky_top(), self.sky[0], 4.5),
+            ("text", self.text, say::theme::sky_horizon(), self.sky[1], 4.5),
         ];
-        let is_weak = |(front, front_color, back, back_color, least): (_, _, _, _, f64)| {
+        let is_weak = |(front, front_color, back, back_color, least): (&str, _, &str, _, f64)| {
             let has = contrast(front_color, back_color);
             (has < least)
-                .then(|| format!("{front} is hard to see on {back}: a contrast of {has:.1}, and it needs {least:.1}"))
+                .then(|| say::theme::low_contrast(front, back, format_args!("{has:.1}"), format_args!("{least:.1}")))
         };
         pairs.into_iter().filter_map(is_weak).collect()
     }
@@ -217,107 +216,19 @@ fn contrast(one: Color, other: Color) -> f64 {
 
 // ---- All themes ----
 
-pub struct Entry {
-    /// The name of its file, without the ending.
-    pub id: String,
-    pub theme: Rc<Theme>,
-    /// `None` if it came with this program.
-    pub file: Option<PathBuf>,
-}
+pub type Themes = Shelf<Theme>;
 
-/// Every theme that the user can choose.
-pub struct Themes {
-    pub entries: Vec<Entry>,
-    /// The user's files that are no themes, and what is wrong with them.
-    pub broken: Vec<(PathBuf, String)>,
-    /// Where the user's are, and what was there.
-    folder: Option<PathBuf>,
-    stamp: Vec<(PathBuf, Option<SystemTime>)>,
-}
+impl Kind for Theme {
+    const BUILT_IN: &'static [(&'static str, &'static str)] = BUILT_IN;
+    const FIRST: &'static str = FIRST;
 
-impl Themes {
-    /// The ones that come with this program.
-    pub fn built_in() -> Self {
-        let entry = |(id, text): &(&str, &str)| {
-            let theme = Rc::new(Theme::read(text).expect("a test reads all of them"));
-            Entry { id: (*id).into(), theme, file: None }
-        };
-        let mut entries: Vec<_> = BUILT_IN.iter().map(entry).collect();
-        entries.sort_by_key(|entry| entry.id != FIRST);
-        Self { entries, broken: Vec::new(), folder: None, stamp: Vec::new() }
+    fn folder() -> io::Result<PathBuf> {
+        paths::themes()
     }
 
-    /// Those and the user's own, which come right after the first one.
-    pub fn load() -> Self {
-        paths::themes().map_or_else(|_| Self::built_in(), Self::load_from)
+    fn read_file(_: &str, text: &str) -> Result<Self, String> {
+        Self::read(text).map_err(|error| describe(&error, text))
     }
-
-    fn load_from(folder: PathBuf) -> Self {
-        let mut themes = Self::built_in();
-        themes.stamp = stamp(&folder);
-        themes.folder = Some(folder);
-        for (file, _) in themes.stamp.iter().rev() {
-            let text = fs::read_to_string(file).map_err(|error| error.to_string());
-            match text.and_then(|text| Theme::read(&text).map_err(|error| describe(&error, &text))) {
-                Ok(theme) => {
-                    let id = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                    let place = themes.entries.iter().position(|entry| entry.id == id);
-                    let entry = Entry { id, theme: Rc::new(theme), file: Some(file.clone()) };
-                    match place {
-                        Some(place) => themes.entries[place] = entry,
-                        None => themes.entries.insert(1, entry),
-                    }
-                }
-                Err(problem) => themes.broken.push((file.clone(), problem)),
-            }
-        }
-        themes
-    }
-
-    /// The place of a theme, or that of the first one if it is gone.
-    pub fn position(&self, id: &str) -> usize {
-        self.entries.iter().position(|entry| entry.id == id).unwrap_or_default()
-    }
-
-    pub fn find(&self, id: &str) -> Rc<Theme> {
-        self.entries[self.position(id)].theme.clone()
-    }
-
-    /// Whether the user made this one. It may change while they look at it.
-    pub fn is_own(&self, id: &str) -> bool {
-        self.entries[self.position(id)].file.is_some()
-    }
-
-    /// Whether the user has changed something in the folder since.
-    pub fn are_outdated(&self) -> bool {
-        self.folder.as_ref().is_some_and(|folder| stamp(folder) != self.stamp)
-    }
-
-    /// Reads the folder again.
-    pub fn reload(&mut self) {
-        *self = self.folder.take().map_or_else(Self::built_in, Self::load_from);
-    }
-}
-
-/// The user's files, and when each has changed.
-fn stamp(folder: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
-    let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
-    let themes = files.filter(|file| file.extension().is_some_and(|kind| kind == "toml"));
-    let mut stamp: Vec<_> = themes
-        .map(|file| {
-            let changed = fs::metadata(&file).and_then(|data| data.modified()).ok();
-            (file, changed)
-        })
-        .collect();
-    stamp.sort();
-    stamp
-}
-
-/// What is wrong with a file and where, in one line.
-pub fn describe(error: &toml::de::Error, text: &str) -> String {
-    let line = error.span().map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
-    let place = line.map(|line| format!("line {line}: ")).unwrap_or_default();
-    format!("{place}{}", clean_text(error.message()))
 }
 
 /// What [`Themes`] calls a theme with this name.
@@ -376,7 +287,11 @@ fn reduce(color: Color) -> Color {
 mod tests {
     use super::*;
     use serde_json::Value;
-    use std::{collections::BTreeSet, time::Duration};
+    use std::{
+        collections::BTreeSet,
+        fs,
+        time::{Duration, SystemTime},
+    };
 
     /// Only what a theme can't do without.
     const SMALL: &str = r##"
@@ -444,14 +359,14 @@ mod tests {
         assert_eq!(themes.entries.len(), BUILT_IN.len() + 1);
         assert_eq!((themes.entries[0].id.as_str(), themes.entries[1].id.as_str()), (FIRST, "small"));
         assert_eq!(themes.find("nord").name, "My Nord");
-        assert_eq!(themes.find("gone").name, themes.entries[0].theme.name);
+        assert_eq!(themes.find("gone").name, themes.entries[0].item.name);
         assert!(themes.is_own("small") && !themes.is_own(FIRST));
         assert!(themes.broken.len() == 1 && themes.broken[0].1.starts_with("line 1: "));
         let later = SystemTime::now() + Duration::from_secs(9);
         fs::File::options().write(true).open(folder.join("small.toml")).unwrap().set_modified(later).unwrap();
-        assert!(themes.are_outdated());
+        assert!(themes.is_outdated());
         themes.reload();
-        assert!(!themes.are_outdated() && themes.is_own("small"));
+        assert!(!themes.is_outdated() && themes.is_own("small"));
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -459,7 +374,7 @@ mod tests {
     fn a_new_theme_starts_as_a_copy() {
         let theme = Theme::read(&draft("My \"own\" one", "Me")).unwrap();
         assert_eq!((theme.name.as_str(), id_of(&theme.name).as_str()), ("My \"own\" one", "my-own-one"));
-        assert_eq!(theme.gradient, Themes::built_in().entries[0].theme.gradient);
+        assert_eq!(theme.gradient, Themes::built_in().entries[0].item.gradient);
     }
 
     /// Editors use the schema to complete and check a theme while someone writes it.

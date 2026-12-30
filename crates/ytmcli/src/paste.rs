@@ -1,5 +1,6 @@
 //! Reads a secret that the user pastes, without showing it.
 
+use crate::language::say;
 use anyhow::{Result, bail, ensure};
 use ratatui::crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -25,7 +26,7 @@ pub fn pasted(hint: &str) -> Result<String> {
     // A line of a terminal can't be long enough, so this reads key by key.
     let _raw = Raw::start()?;
     while !take(&mut text, event::read()?)? {}
-    ensure!(!text.trim().is_empty(), "nothing was pasted");
+    ensure!(!text.trim().is_empty(), say::errors::nothing_pasted());
     Ok(text)
 }
 
@@ -37,8 +38,10 @@ fn take(text: &mut String, event: Event) -> Result<bool> {
             return Ok(true);
         }
         Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
-            KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => bail!("nothing was pasted"),
-            KeyCode::Esc => bail!("nothing was pasted"),
+            KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                bail!(say::errors::nothing_pasted())
+            }
+            KeyCode::Esc => bail!(say::errors::nothing_pasted()),
             // Some terminals paste by typing. Then, a copied request has several lines.
             KeyCode::Enter if text.ends_with('\\') => text.push('\n'),
             KeyCode::Enter => return Ok(true),

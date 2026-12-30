@@ -10,6 +10,7 @@ use super::{
 use crate::{
     app::{Action, TargetKind},
     covers::Cover,
+    language::say,
     motion::{LOADING, Medium, SWAPPING},
     settings::Machine,
     theme::{Theme, mix},
@@ -20,6 +21,7 @@ use ratatui::{
     style::{Color, Style},
 };
 use std::{f64::consts::TAU, sync::Arc};
+use unicode_width::UnicodeWidthStr;
 
 /// How large a machine is, in characters.
 #[derive(Clone, Copy, PartialEq)]
@@ -318,13 +320,13 @@ impl Canvas<'_> {
                 }
             }
             let state = match (is_on, shown.is_some()) {
-                (true, _) if self.app.player.playing => "ON AIR",
-                (true, _) => "PAUSED",
-                (_, false) => "EMPTY",
-                _ if is_leaving => "OUT",
-                _ => "NEXT",
+                (true, _) if self.app.player.playing => say::deck::on_air(),
+                (true, _) => say::deck::on_pause(),
+                (_, false) => say::deck::no_record(),
+                _ if is_leaving => say::deck::leaving(),
+                _ => say::deck::coming(),
             };
-            let left = if side { size.width - wide } else { 0 } + (wide - 4 - state.len() as u16) / 2;
+            let left = if side { size.width - wide } else { 0 } + (wide - 4).saturating_sub(state.width() as u16) / 2;
             labels.push((left, if side { " B " } else { " A " }, state, is_on));
         }
         let mut drawing = size.drawing(theme);

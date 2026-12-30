@@ -5,6 +5,7 @@
 //! startup file make it ask. They stand between two marks, which is how
 //! `ytm uninstall` finds them again.
 
+use crate::language::say;
 use anyhow::{Context, Result};
 use clap::{Command, ValueEnum};
 use std::{
@@ -108,28 +109,28 @@ impl Shell {
 /// Sets up the user's own shell.
 pub fn set_up() -> Result<()> {
     let shell = if cfg!(windows) { Some(Shell::Power) } else { Shell::usual() };
-    let shell = shell.context("your shell is not zsh, bash or fish, so ytm can't complete commands in it")?;
+    let shell = shell.context(say::errors::no_shell())?;
     let user = paths::user()?;
     let Some(file) = shell.startup_file(&user) else {
-        println!("Put this line into PowerShell's startup file, and the tab key completes ytm's commands:\n");
+        println!("{}\n", say::shell::power_line());
         println!("  {}\n", shell.lines());
-        println!("`notepad $PROFILE` opens that file. PowerShell only reads it if scripts are allowed.");
+        println!("{}", say::shell::power_file());
         return Ok(());
     };
-    let old = read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+    let old = read(&file).with_context(|| say::errors::not_read(file.display()))?;
     let shown = shorten(&file, &user);
     if old.contains(&shell.lines()) {
-        println!("The tab key already completes ytm's commands, thanks to {shown}.");
+        println!("{}", say::shell::already(shown));
     } else {
         let new = join(&without_lines(&old), &shell.lines());
-        write(&file, &new).with_context(|| format!("cannot change {}", file.display()))?;
-        println!("The tab key now completes ytm's commands in every new terminal. This is set in {shown}.");
-        println!("To use it in this terminal as well, run: source {shown}");
+        write(&file, &new).with_context(|| say::errors::not_changed(file.display()))?;
+        println!("{}", say::shell::done(&shown));
+        println!("{}", say::shell::this_terminal(format_args!("source {shown}")));
     }
     let is_found = env::split_paths(&env::var_os("PATH").unwrap_or_default()).any(|folder| folder.join("ytm").exists());
     if !is_found && !user.join(".local/bin/ytm").exists() {
         let own = env::current_exe()?.canonicalize()?;
-        println!("\nYour shell does not find `ytm` yet, because this copy is not installed. Link to it:");
+        println!("\n{}", say::shell::not_found());
         println!("  mkdir -p ~/.local/bin && ln -s '{}' ~/.local/bin/ytm", own.display());
     }
     Ok(())
