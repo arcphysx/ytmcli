@@ -17,7 +17,18 @@ pub fn is_home_moved() -> bool {
 
 /// The user's own folder.
 pub fn user() -> io::Result<PathBuf> {
-    set("HOME").ok_or_else(|| io::Error::other("the HOME variable is not set"))
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    set(name).ok_or_else(|| io::Error::other(format!("the {name} variable is not set")))
+}
+
+/// The folder of everybody's programs and data on Windows, for this user alone.
+fn local_data() -> io::Result<PathBuf> {
+    set("LOCALAPPDATA").map_or_else(|| Ok(user()?.join(r"AppData\Local")), Ok)
+}
+
+/// Where `install.sh` and `install.ps1` put all versions of the app.
+pub fn versions() -> io::Result<PathBuf> {
+    Ok(if cfg!(windows) { local_data()?.join(r"Programs\ytmcli") } else { user()?.join(".local/lib/ytmcli") })
 }
 
 /// The private folder with the sign-in, the settings and the engine's socket.
@@ -30,6 +41,8 @@ pub fn home() -> io::Result<PathBuf> {
     let user = user()?;
     Ok(if cfg!(target_os = "macos") {
         user.join("Library/Application Support/ytmcli")
+    } else if cfg!(windows) {
+        local_data()?.join("ytmcli")
     } else {
         set("XDG_DATA_HOME").unwrap_or_else(|| user.join(".local/share")).join("ytmcli")
     })
@@ -37,10 +50,10 @@ pub fn home() -> io::Result<PathBuf> {
 
 /// Creates [`home`] so that only the current user can read it.
 pub fn create_home() -> io::Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let home = home()?;
     fs::create_dir_all(&home)?;
-    fs::set_permissions(&home, fs::Permissions::from_mode(0o700))?;
+    #[cfg(unix)]
+    fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     Ok(home)
 }
 

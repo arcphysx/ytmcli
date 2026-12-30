@@ -1,2 +1,10 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# Only for Windows. Without the first one, the programs need a file from Microsoft that
+# many computers don't have. Without the second one, building them needs another tool.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+AWS_LC_SYS_PREBUILT_NASM = "1"

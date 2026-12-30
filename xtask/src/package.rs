@@ -2,7 +2,8 @@
 //! this kind of computer.
 //!
 //! macOS wants the engine and its sign-in window in an app, whose name it shows. Then
-//! the folder has these files, and the same without the app on Linux:
+//! the folder has these files, and the same without the app on Linux. On Windows, there
+//! is no such window.
 //!
 //! ```text
 //! ytm
@@ -12,9 +13,21 @@
 
 use crate::{licenses, run};
 use anyhow::{Result, bail};
-use std::{env, fs, path::Path, process::Command};
+use flate2::{Compression, write::GzEncoder};
+use lzma_rust2::{XzOptions, XzWriter};
+use std::{
+    env,
+    env::consts::EXE_SUFFIX,
+    fs,
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+    process::Command,
+};
 
 pub const PROGRAMS: [&str; 3] = ["ytmcli", "ytmcli-engine", "ytmcli-signin"];
+/// The ones that belong together in the background.
+const INNER: &[&str] = if cfg!(windows) { &["ytmcli-engine"] } else { &["ytmcli-engine", "ytmcli-signin"] };
 const APP: &str = "ytmcli-engine.app";
 const ABOUT_APP: &str = include_str!("Info.plist");
 
@@ -29,9 +42,10 @@ pub fn assemble(profile: &Path, folder: &Path) -> Result<()> {
     let app = folder.join(APP);
     let engine = if is_mac { app.join("Contents/MacOS") } else { folder.join("engine") };
     fs::create_dir_all(&engine)?;
-    fs::copy(profile.join("ytm"), folder.join("ytm"))?;
-    for name in ["ytmcli-engine", "ytmcli-signin"] {
-        fs::copy(profile.join(name), engine.join(name))?;
+    let ytm = format!("ytm{EXE_SUFFIX}");
+    fs::copy(profile.join(&ytm), folder.join(&ytm))?;
+    for name in INNER.iter().map(|name| format!("{name}{EXE_SUFFIX}")) {
+        fs::copy(profile.join(&name), engine.join(&name))?;
     }
     if is_mac {
         fs::write(app.join("Contents/Info.plist"), ABOUT_APP.replace("VERSION", env!("CARGO_PKG_VERSION")))?;
@@ -41,11 +55,11 @@ pub fn assemble(profile: &Path, folder: &Path) -> Result<()> {
             run(Command::new("codesign").args(["--force", "--sign", "-", "--identifier", "ytmcli.engine"]).arg(part))?;
         }
     }
-    println!("Built {}", folder.join("ytm").display());
+    println!("Built {}", folder.join(ytm).display());
     Ok(())
 }
 
-/// Packs the folder. The names are the ones that `install.sh` and the updater ask for.
+/// Packs the folder. The names are the ones that the installers and the updater ask for.
 pub fn package(root: &Path, target: &Path, folder: &Path) -> Result<()> {
     let processor = match env::consts::ARCH {
         "aarch64" => "arm64",
@@ -64,21 +78,35 @@ pub fn package(root: &Path, target: &Path, folder: &Path) -> Result<()> {
     // For the updater.
     pack(target, &format!("ytmcli-{platform}.tar.xz"), "ytmcli")?;
     // Version 0.2 can't update without a second archive, which used to have its
-    // browser. This one only has the license that is there anyway.
-    pack(target, &format!("chromium-{platform}.tar.xz"), "ytmcli/LICENSE")
+    // browser. This one only has the license that is there anyway. That version never
+    // ran on Windows.
+    if cfg!(windows) { Ok(()) } else { pack(target, &format!("chromium-{platform}.tar.xz"), "ytmcli/LICENSE") }
 }
 
 /// Packs something in `target`.
 fn pack(target: &Path, name: &str, what: &str) -> Result<()> {
     let archive = target.join(name);
-    let is_xz = name.ends_with("xz");
-    let mut tar = Command::new("tar");
-    // Without the first one, macOS adds a hidden file for every other one.
-    tar.env("COPYFILE_DISABLE", "1").env("XZ_OPT", "-9");
-    if cfg!(target_os = "macos") && is_xz {
-        tar.args(["--options", "xz:compression-level=9"]);
-    }
-    run(tar.arg(if is_xz { "-cJf" } else { "-czf" }).arg(&archive).arg("-C").arg(target).arg(what))?;
+    let file = BufWriter::new(File::create(&archive)?);
+    let mut file = if name.ends_with("xz") {
+        collect(target, what, XzWriter::new(file, XzOptions::with_preset(9))?)?.finish()?
+    } else {
+        collect(target, what, GzEncoder::new(file, Compression::best()))?.finish()?
+    };
+    file.flush()?;
     println!("Packed {}, {:.1} MB", archive.display(), fs::metadata(&archive)?.len() as f64 / 1e6);
     Ok(())
+}
+
+/// Writes a file or folder in `target` in tar's format.
+fn collect<W: Write>(target: &Path, what: &str, output: W) -> Result<W> {
+    let mut archive = tar::Builder::new(output);
+    // Neither who has built this, nor when. Programs stay programs.
+    archive.mode(tar::HeaderMode::Deterministic);
+    let path = target.join(what);
+    if path.is_dir() {
+        archive.append_dir_all(what, path)?
+    } else {
+        archive.append_path_with_name(path, what)?
+    }
+    Ok(archive.into_inner()?)
 }

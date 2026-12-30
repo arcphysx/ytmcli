@@ -7,6 +7,10 @@ from before.
 
 ## Unreleased
 
+- **ytmcli runs on Windows**, with the same player and commands as on macOS and Linux. One
+  line in PowerShell installs it: the README has it. The media keys work, and the song
+  is in the volume panel. It needs Windows 10 (version 1803 or newer) or Windows 11.
+
 ## 0.4.0 (2026-12-30)
 
 - **Three more players**: a record player, a CD player and a DJ board. `m` or a click on

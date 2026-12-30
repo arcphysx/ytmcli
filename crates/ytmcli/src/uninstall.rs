@@ -1,6 +1,6 @@
 //! Removes everything that ytmcli has ever put on this computer.
 
-use crate::{browser, engine, keychain, shell, update};
+use crate::{browser, engine, keychain, path, shell, update::Installation, update::Version};
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
@@ -37,6 +37,8 @@ enum Place {
     Link(PathBuf),
     /// A few lines in a file of the user's.
     Lines(PathBuf),
+    /// The entry in PATH that leads to all installed versions, on Windows.
+    SearchPath(PathBuf),
     Keychain([&'static str; 2]),
     /// Needs the administrator.
     SandboxRule,
@@ -45,7 +47,7 @@ enum Place {
 pub fn uninstall(is_sure: bool) -> Result<()> {
     let user = paths::user()?;
     let own = env::current_exe()?.canonicalize()?;
-    let versions = update::Installation::find().map_or_else(|| user.join(".local/lib/ytmcli"), |found| found.folder);
+    let versions = Installation::find().map_or_else(paths::versions, |found| Ok(found.folder))?;
     let traces = find(&user, &own, &versions)?;
     let is_installed = own.starts_with(&versions);
     let themes = paths::themes()?;
@@ -67,11 +69,15 @@ pub fn uninstall(is_sure: bool) -> Result<()> {
             return Ok(());
         }
         // Holds off an update that would put things back.
-        let lock = if is_managed(&versions) { Some(File::create(versions.join(".lock"))?) } else { None };
+        let mut lock = if is_managed(&versions) { Some(File::create(versions.join(".lock"))?) } else { None };
         let is_quiet = lock.as_ref().is_none_or(|lock| lock.try_lock().is_ok());
         ensure!(is_quiet, "ytmcli is being updated right now. Try again when that is done");
         engine::stop().context("the player has to stop first")?;
         for trace in &traces {
+            if matches!(trace.place, Place::Versions(_)) {
+                // Windows keeps a folder as long as a file in it is open.
+                drop(lock.take());
+            }
             trace.place.remove().with_context(|| format!("cannot remove {}", trace.place.name(&user)))?;
         }
         println!("\nThe tape is out. ytmcli is gone, and thank you for listening!");
@@ -120,6 +126,9 @@ fn find(user: &Path, own: &Path, versions: &Path) -> Result<Vec<Trace>> {
     }
     if cfg!(target_os = "linux") && Path::new(SANDBOX_RULE).exists() {
         add(Place::SandboxRule, "for the sandbox of the sign-in window (asks for your password)");
+    }
+    if path::has(versions) {
+        add(Place::SearchPath(versions.into()), "the entry that finds ytm");
     }
     for link in links(user, own, versions) {
         add(Place::Link(link), "the command");
@@ -178,6 +187,7 @@ impl Place {
             Self::Folder(path) | Self::Home(path) | Self::Versions(path) | Self::Link(path) | Self::Lines(path) => {
                 shell::shorten(path, user)
             }
+            Self::SearchPath(_) => "PATH".into(),
             Self::Leftovers(_) => "temporary files".into(),
             Self::Keychain([name, _]) => format!("\"{name}\" in the macOS keychain"),
             Self::SandboxRule => SANDBOX_RULE.into(),
@@ -201,12 +211,16 @@ impl Place {
                     folders.contains(&name) || files.contains(&name) || name.starts_with("settings.")
                 })?
             }
-            Self::Versions(path) => remove_known(path, |name| {
-                let is_version = name.parse::<update::Version>().is_ok();
-                is_version || [".lock", ".new", ".link", "current"].contains(&name) || name.starts_with(".install.")
-            })?,
+            Self::Versions(path) => {
+                leave(path)?;
+                remove_known(path, |name| {
+                    let is_version = name.parse::<Version>().is_ok();
+                    is_version || [".lock", ".new", ".link", "current"].contains(&name) || name.starts_with(".install.")
+                })?
+            }
             Self::Link(path) => fs::remove_file(path)?,
             Self::Lines(path) => shell::clean(path)?,
+            Self::SearchPath(versions) => path::clean(versions)?,
             Self::Keychain(entry) => keychain::remove(*entry)?,
             Self::SandboxRule => {
                 // Takes effect at once, and stays away after a restart.
@@ -219,6 +233,28 @@ impl Place {
     }
 }
 
+/// Other systems delete programs that are running.
+#[cfg(unix)]
+fn leave(_: &Path) -> Result<()> {
+    Ok(())
+}
+
+/// Windows does not. So this program moves to the temporary files, where a copy of it
+/// deletes it as soon as it has ended, and then itself.
+#[cfg(windows)]
+fn leave(versions: &Path) -> Result<()> {
+    let own = env::current_exe()?.canonicalize()?;
+    if !own.starts_with(versions) {
+        return Ok(());
+    }
+    // One of these may still be open somewhere. Then this can be repeated.
+    let installation = Installation { folder: versions.into() };
+    for (_, folder) in installation.versions().filter(|(_, folder)| !own.starts_with(folder)) {
+        engine::remove_folder(&folder).context("close all other windows with ytm first")?;
+    }
+    Ok(self_replace::self_delete_outside_path(versions)?)
+}
+
 /// Removes what is known to be ytmcli's, and the folder if nothing else is in
 /// it. A wrong setting must not cost anyone their own files.
 fn remove_known(folder: &Path, is_known: impl Fn(&str) -> bool) -> Result<()> {
@@ -228,7 +264,9 @@ fn remove_known(folder: &Path, is_known: impl Fn(&str) -> bool) -> Result<()> {
         let name = entry.file_name();
         match (name.to_str().is_some_and(&is_known), entry.file_type()?.is_dir()) {
             (true, true) => engine::remove_folder(&entry.path())?,
-            (true, false) => fs::remove_file(entry.path())?,
+            // Windows takes links to folders for folders here.
+            (true, false) => fs::remove_file(entry.path())
+                .or_else(|error| if cfg!(windows) { fs::remove_dir(entry.path()) } else { Err(error) })?,
             (false, _) => others.push(name.to_string_lossy().into_owned()),
         }
     }

@@ -11,10 +11,9 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
-use ytmcli_protocol::paths;
+use ytmcli_protocol::{paths, system};
 
 const START: &str = "# >>> ytmcli >>>";
 const END: &str = "# <<< ytmcli <<<";
@@ -27,6 +26,8 @@ pub enum Shell {
     Zsh,
     Bash,
     Fish,
+    #[value(name = "powershell")]
+    Power,
 }
 
 impl Shell {
@@ -42,6 +43,7 @@ impl Shell {
             Self::Zsh => clap_complete::Shell::Zsh,
             Self::Bash => clap_complete::Shell::Bash,
             Self::Fish => clap_complete::Shell::Fish,
+            Self::Power => clap_complete::Shell::PowerShell,
         };
         // Options that only ytm itself uses are hidden from the help, but
         // clap_complete would still offer them.
@@ -61,10 +63,11 @@ impl Shell {
         }
     }
 
-    /// The file that the shell reads whenever it starts.
-    fn startup_file(self, user: &Path) -> PathBuf {
+    /// The file that the shell reads whenever it starts. `None` if only the user can
+    /// decide about it: PowerShell complains about such a file until it is allowed.
+    fn startup_file(self, user: &Path) -> Option<PathBuf> {
         let set = |name| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        match self {
+        Some(match self {
             Self::Zsh => set("ZDOTDIR").unwrap_or_else(|| user.into()).join(".zshrc"),
             // On macOS, every new terminal is a login shell. Those read only
             // the first of these files that exists.
@@ -76,7 +79,8 @@ impl Shell {
             Self::Fish => {
                 set("XDG_CONFIG_HOME").unwrap_or_else(|| user.join(".config")).join("fish/conf.d/ytmcli.fish")
             }
-        }
+            Self::Power => return None,
+        })
     }
 
     fn lines(self) -> String {
@@ -95,6 +99,7 @@ impl Shell {
                     }
                 },
             ],
+            Self::Power => return "ytm completions powershell | Out-String | Invoke-Expression".into(),
         };
         format!("{START}\n{ABOUT}\n{}\n{}\n{END}\n", setup[0], setup[1])
     }
@@ -102,9 +107,15 @@ impl Shell {
 
 /// Sets up the user's own shell.
 pub fn set_up() -> Result<()> {
-    let shell = Shell::usual().context("your shell is not zsh, bash or fish, so ytm can't complete commands in it")?;
+    let shell = if cfg!(windows) { Some(Shell::Power) } else { Shell::usual() };
+    let shell = shell.context("your shell is not zsh, bash or fish, so ytm can't complete commands in it")?;
     let user = paths::user()?;
-    let file = shell.startup_file(&user);
+    let Some(file) = shell.startup_file(&user) else {
+        println!("Put this line into PowerShell's startup file, and the tab key completes ytm's commands:\n");
+        println!("  {}\n", shell.lines());
+        println!("`notepad $PROFILE` opens that file. PowerShell only reads it if scripts are allowed.");
+        return Ok(());
+    };
     let old = read(&file).with_context(|| format!("cannot read {}", file.display()))?;
     let shown = shorten(&file, &user);
     if old.contains(&shell.lines()) {
@@ -127,7 +138,8 @@ pub fn set_up() -> Result<()> {
 /// The startup files that mention ytm because of [`set_up`].
 pub fn changed_files(user: &Path) -> Vec<PathBuf> {
     let usual = STARTUP_FILES.iter().map(|name| user.join(name));
-    let mut files: Vec<_> = usual.chain([Shell::Zsh, Shell::Fish].map(|shell| shell.startup_file(user))).collect();
+    let others = [Shell::Zsh, Shell::Fish].into_iter().filter_map(|shell| shell.startup_file(user));
+    let mut files: Vec<_> = usual.chain(others).collect();
     files.sort();
     files.dedup();
     files.retain(|file| read(file).is_ok_and(|text| text.contains(START)));
@@ -140,11 +152,12 @@ pub fn clean(file: &Path) -> io::Result<()> {
     if rest.trim().is_empty() { fs::remove_file(file) } else { write(file, &rest) }
 }
 
-/// A path as people write it.
+/// A path as people write it. On Windows they write all of it, except what the system
+/// puts in front.
 pub fn shorten(path: &Path, user: &Path) -> String {
     match path.strip_prefix(user) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
+        Ok(rest) if cfg!(unix) => format!("~/{}", rest.display()),
+        _ => path.display().to_string().trim_start_matches(r"\\?\").into(),
     }
 }
 
@@ -168,10 +181,7 @@ fn write(file: &Path, text: &str) -> io::Result<()> {
     name.push(format!(".ytmcli-{}", std::process::id()));
     let draft = file.with_file_name(name);
     // The file may hold secrets, so nobody else can read the draft at any time.
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    let written = system::private_file()
         .open(&draft)
         .and_then(|mut draft| draft.write_all(text.as_bytes()))
         .and_then(|()| fs::set_permissions(&draft, fs::metadata(&file)?.permissions()))
@@ -197,7 +207,7 @@ fn without_lines(text: &str) -> String {
     without_lines(&format!("{before}{}", after.strip_prefix('\n').unwrap_or(after)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

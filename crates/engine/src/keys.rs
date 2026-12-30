@@ -2,6 +2,7 @@
 
 #[cfg_attr(target_os = "macos", path = "keys_mac.rs")]
 #[cfg_attr(target_os = "linux", path = "keys_linux.rs")]
+#[cfg_attr(windows, path = "keys_windows.rs")]
 mod system;
 
 use std::time::Instant;

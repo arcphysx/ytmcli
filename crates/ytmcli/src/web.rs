@@ -1,11 +1,11 @@
 //! The few requests that this program makes itself. The engine does all others.
 
 use std::{
-    os::unix::process::CommandExt,
     process::{Command, Stdio},
     sync::Once,
     time::Duration,
 };
+use ytmcli_protocol::system::detach;
 
 /// The two pages that people can open from here.
 pub const PROJECT: &str = env!("CARGO_PKG_REPOSITORY");
@@ -34,13 +34,16 @@ pub fn server(variable: &str, usual: &str) -> String {
 
 /// Opens an address in the user's own browser. Returns whether that worked.
 pub fn show(address: &str) -> bool {
-    Command::new(if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" })
-        .arg(address)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // The browser may belong to this program from now on, but not to this terminal.
-        .process_group(0)
-        .status()
-        .is_ok_and(|status| status.success())
+    let mut command = if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/open")
+    } else if cfg!(windows) {
+        let mut command = Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    } else {
+        Command::new("xdg-open")
+    };
+    command.arg(address).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // The browser may belong to this program from now on, but not to this terminal.
+    detach(&mut command).status().is_ok_and(|status| status.success())
 }

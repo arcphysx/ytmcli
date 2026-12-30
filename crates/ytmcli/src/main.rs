@@ -12,6 +12,7 @@ mod keychain;
 mod lyrics;
 mod motion;
 mod paste;
+mod path;
 mod settings;
 mod shell;
 mod songbook;

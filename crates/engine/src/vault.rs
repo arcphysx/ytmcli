@@ -5,9 +5,9 @@ use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use std::{
     fs,
     io::{ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::PathBuf,
 };
+use ytmcli_protocol::system;
 
 /// What an encrypted file starts with.
 const MARK: &[u8] = b"ytmcli:1";
@@ -57,12 +57,12 @@ impl Vault {
             data = [MARK, nonce.as_ref(), &data].concat();
         }
         if let Some(folder) = self.file.parent() {
-            fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+            system::private_folder().recursive(true).create(folder)?;
         }
         // Written aside first, so that a crash can't leave half a file.
         let draft = self.file.with_extension("new");
         let _ = fs::remove_file(&draft);
-        fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?.write_all(&data)?;
+        system::private_file().open(&draft)?.write_all(&data)?;
         Ok(fs::rename(draft, &self.file)?)
     }
 }
@@ -88,10 +88,50 @@ pub fn keychain() -> Result<Key> {
     }
 }
 
+/// A key that lies next to the sign-in. Windows has encrypted it so that only this
+/// user on this computer can read it.
+#[cfg(windows)]
+pub fn windows_key() -> Result<Key> {
+    let file = ytmcli_protocol::paths::account()?.join("key");
+    match fs::read(&file) {
+        Ok(data) => transform(&data, false)?.try_into().map_err(|_| anyhow!("the key is damaged")),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let mut key = Key::default();
+            aws_lc_rs::rand::fill(&mut key)?;
+            let folder = file.parent().context("the key needs a folder")?;
+            system::private_folder().recursive(true).create(folder)?;
+            fs::write(file, transform(&key, true)?)?;
+            Ok(key)
+        }
+        Err(error) => Err(error).context("the key can't be read"),
+    }
+}
+
+/// Lets Windows encrypt something for this user, or decrypt it again.
+#[cfg(windows)]
+fn transform(data: &[u8], is_secret: bool) -> Result<Vec<u8>> {
+    use windows::Win32::{
+        Foundation::{HLOCAL, LocalFree},
+        Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData},
+    };
+    let (quiet, mut result) = (CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB::default());
+    let data = CRYPT_INTEGER_BLOB { cbData: data.len().try_into()?, pbData: data.as_ptr().cast_mut() };
+    // SAFETY: Windows only reads the data. It hands over the result, which is freed once it is copied.
+    unsafe {
+        match is_secret {
+            true => CryptProtectData(&data, None, None, None, None, quiet, &mut result),
+            false => CryptUnprotectData(&data, None, None, None, None, quiet, &mut result),
+        }
+        .context("Windows refused")?;
+        let copy = std::slice::from_raw_parts(result.pbData, result.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(result.pbData.cast())));
+        Ok(copy)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn the_sign_in_is_kept_for_the_user_alone() {
@@ -102,8 +142,11 @@ mod tests {
 
         vault(None).save("a secret").unwrap();
         assert_eq!(vault(None).load().unwrap().as_deref(), Some("a secret"));
-        let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&file), mode(file.parent().unwrap())), (0o600, 0o700));
+        #[cfg(unix)]
+        for (path, mode) in [(file.as_path(), 0o600), (file.parent().unwrap(), 0o700)] {
+            let permissions = fs::metadata(path).unwrap().permissions();
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o777, mode);
+        }
 
         vault(Some(|| Ok([7; 32]))).save("a secret").unwrap();
         assert!(!fs::read(&file).unwrap().windows(6).any(|part| part == b"secret"));
@@ -116,5 +159,14 @@ mod tests {
             assert!(vault(Some(|| Ok([7; 32]))).load().is_err() || size < MARK.len());
         }
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_protects_the_key() {
+        let hidden = transform(b"a secret", true).unwrap();
+        assert!(!hidden.windows(6).any(|part| part == b"secret"));
+        assert_eq!(transform(&hidden, false).unwrap(), b"a secret");
+        assert!(transform(b"a secret", false).is_err());
     }
 }

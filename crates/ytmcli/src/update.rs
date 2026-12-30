@@ -8,7 +8,8 @@
 //! ~/.local/bin/ytm -> ../lib/ytmcli/current/ytm
 //! ```
 //!
-//! `install.sh` creates the same folders.
+//! `install.sh` creates the same folders. On Windows, `install.ps1` puts them into
+//! `%LOCALAPPDATA%\Programs\ytmcli`, and `current` itself is on the PATH.
 
 use crate::web;
 use anyhow::{Context, Result, bail, ensure};
@@ -22,19 +23,22 @@ use std::{
     fmt::{self, Display},
     fs::{self, File},
     io::{self, BufReader, Read, Write},
-    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
     str::FromStr,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 /// The public keys of the author. Only they decide what an update is, so that
 /// access to the releases is not enough to give anybody a wrong one.
 const KEYS: &str = include_str!("../release-key.pub");
+const PROGRAM: &str = if cfg!(windows) { "ytm.exe" } else { "ytm" };
 const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LARGEST_DOWNLOAD: u64 = 256 << 20;
+/// How long a virus scanner may look at new files, which can't be moved meanwhile.
+const SCAN_LIMIT: Duration = Duration::from_secs(if cfg!(windows) { 15 } else { 0 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version([u32; 3]);
@@ -110,7 +114,7 @@ impl Installation {
     }
 
     pub fn program(&self) -> PathBuf {
-        self.folder.join("current/ytm")
+        self.folder.join("current").join(PROGRAM)
     }
 
     /// Downloads a version and makes it the current one. `in_use` is the version
@@ -120,21 +124,37 @@ impl Installation {
         ensure!(lock.try_lock().is_ok(), "another ytmcli is already installing it");
         let work = self.folder.join(".new");
         let target = self.folder.join(version.to_string());
-        if !target.join("ytm").exists() {
+        if !target.join(PROGRAM).exists() {
             let _ = fs::remove_dir_all(&work);
             let result = self
                 .fetch(version, &work, progress)
-                .and_then(|new| Ok(fs::rename(new, &target)?))
+                .and_then(|new| Ok(move_folder(&new, &target)?))
                 .with_context(|| format!("version {version} can't be installed"));
             let _ = fs::remove_dir_all(&work);
             result?;
         }
-        let link = self.folder.join(".link");
-        let _ = fs::remove_file(&link);
-        symlink(version.to_string(), &link)?;
-        fs::rename(link, self.folder.join("current"))?;
+        self.make_current(version)?;
         self.tidy(&[version.to_string().as_str(), OWN_VERSION, in_use]);
         Ok(())
+    }
+
+    #[cfg(unix)]
+    fn make_current(&self, version: Version) -> io::Result<()> {
+        let link = self.folder.join(".link");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(version.to_string(), &link)?;
+        fs::rename(link, self.folder.join("current"))
+    }
+
+    /// Windows lets everybody make a junction, but links only administrators. One
+    /// can't take the place of another, so there is none for a moment.
+    #[cfg(windows)]
+    fn make_current(&self, version: Version) -> io::Result<()> {
+        let (link, current) = (self.folder.join(".link"), self.folder.join("current"));
+        let _ = fs::remove_dir(&link);
+        junction::create(self.folder.join(version.to_string()), &link)?;
+        let _ = fs::remove_dir(&current);
+        fs::rename(link, current)
     }
 
     /// Downloads and unpacks a version, and returns its folder.
@@ -154,14 +174,14 @@ impl Installation {
         };
         unpack(version, &format!("ytmcli-{}.tar.xz", platform()), &sums, work, report)?;
         let new = work.join("ytmcli");
-        let answer = Command::new(new.join("ytm")).arg("-V").output().context("it does not run on this computer")?;
+        let answer = Command::new(new.join(PROGRAM)).arg("-V").output().context("it does not run on this computer")?;
         let expected = format!("ytmcli {version}");
         ensure!(String::from_utf8_lossy(&answer.stdout).trim() == expected, "it does not run on this computer");
         Ok(new)
     }
 
     /// Every version that is here, and its folder.
-    fn versions(&self) -> impl Iterator<Item = (Version, PathBuf)> {
+    pub fn versions(&self) -> impl Iterator<Item = (Version, PathBuf)> {
         let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
         entries.filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
     }
@@ -180,6 +200,16 @@ impl Installation {
             if !keep.contains(&version.to_string().as_str()) {
                 let _ = fs::remove_dir_all(folder);
             }
+        }
+    }
+}
+
+fn move_folder(old: &Path, new: &Path) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match fs::rename(old, new) {
+            Err(_) if started.elapsed() < SCAN_LIMIT => thread::sleep(Duration::from_millis(100)),
+            result => return result,
         }
     }
 }
@@ -296,7 +326,8 @@ mod tests {
             fs::create_dir_all(folder.join(name)).unwrap();
         }
         assert!(Installation::around(&own.join("ytm")).is_none());
-        symlink(OWN_VERSION, folder.join("current")).unwrap();
+        let installed = Installation { folder: folder.clone() };
+        installed.make_current(OWN_VERSION.parse().unwrap()).unwrap();
         assert!(Installation::around(&folder.join("target/ytm")).is_none());
         let installation = Installation::around(&own.join("ytm")).unwrap();
         installation.tidy(&[OWN_VERSION, "0.0.2"]);

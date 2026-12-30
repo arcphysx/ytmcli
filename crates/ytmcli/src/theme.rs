@@ -343,9 +343,10 @@ pub fn mix(from: Color, to: Color, share: f64) -> Color {
     Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
 }
 
-/// Whether the terminal announces 24-bit colour.
+/// Whether the terminal announces 24-bit colour. Those of Windows all have it.
 pub fn has_true_color() -> bool {
-    std::env::var("COLORTERM").is_ok_and(|value| value.contains("truecolor") || value.contains("24bit"))
+    cfg!(windows)
+        || std::env::var("COLORTERM").is_ok_and(|value| value.contains("truecolor") || value.contains("24bit"))
 }
 
 /// Replaces 24-bit colours by their closest match among the 256 standard ones.

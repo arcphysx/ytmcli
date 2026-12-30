@@ -10,12 +10,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
     fmt::Write,
-    fs::{self, DirBuilder},
-    os::unix::fs::DirBuilderExt,
+    fs,
     path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+use ytmcli_protocol::{paths, system};
 
 /// For how many days GitHub keeps the views and clones.
 const KEPT: u64 = 14;
@@ -132,13 +132,12 @@ pub fn show() -> Result<()> {
 
 /// Next to the key that signs releases, so that `ytm uninstall` keeps it too.
 fn file() -> Result<PathBuf> {
-    let home = env::var_os("HOME").context("the HOME variable is not set")?;
-    Ok(Path::new(&home).join(".config/ytmcli-release/stats.json"))
+    Ok(paths::user()?.join(".config/ytmcli-release/stats.json"))
 }
 
 /// Never leaves half a file, because nobody could get the old numbers back.
 fn save(file: &Path, history: &History) -> Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(file.parent().context("the file needs a folder")?)?;
+    system::private_folder().recursive(true).create(file.parent().context("the file needs a folder")?)?;
     let draft = file.with_extension("json.new");
     fs::write(&draft, serde_json::to_vec_pretty(history)?)?;
     fs::rename(&draft, file).with_context(|| format!("cannot write {}", file.display()))

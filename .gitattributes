@@ -1,0 +1,2 @@
+# Git for Windows would change the ends of the lines, which some of the files are not made for.
+* text=auto eol=lf

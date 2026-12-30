@@ -36,7 +36,8 @@ platform() {
   case $(uname -s) in
     Darwin) system=macos ;;
     Linux) system=linux ;;
-    MINGW* | MSYS* | CYGWIN*) fail "there is no Windows version yet. It should work inside WSL 2." ;;
+    MINGW* | MSYS* | CYGWIN*) fail "on Windows, run this in PowerShell instead:
+  irm https://raw.githubusercontent.com/arcphysx/ytmcli/main/install.ps1 | iex" ;;
     *) fail "there is no version for $(uname -s) yet." ;;
   esac
   case $(uname -m) in

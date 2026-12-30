@@ -1794,6 +1794,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "junction"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cde48f36530cbd91b65f050101e6c056d6eb743cea2a8f0f19beef69c6742ff8"
+dependencies = [
+ "scopeguard",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "kasuari"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2914,6 +2924,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "self-replace"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
+dependencies = [
+ "fastrand",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4009,6 +4030,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-registry"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
+dependencies = [
+ "windows-link 0.2.1",
+ "windows-result",
+ "windows-strings",
+]
+
+[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4153,9 +4185,13 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "flate2",
+ "lzma-rust2",
  "semver",
  "serde",
  "serde_json",
+ "tar",
+ "ytmcli-protocol",
 ]
 
 [[package]]
@@ -4190,16 +4226,19 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "clap_complete",
+ "junction",
  "lzma-rust2",
  "png",
  "ratatui",
  "rustls",
+ "self-replace",
  "serde",
  "serde_json",
  "tar",
  "toml",
  "unicode-width",
  "ureq",
+ "windows-registry",
  "ytmcli-protocol",
  "zune-jpeg",
 ]
@@ -4228,6 +4267,7 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "ureq",
+ "windows",
  "ytmcli-protocol",
  "zbus",
 ]
@@ -4238,6 +4278,8 @@ version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -869,6 +869,11 @@ impl App {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('j') {
             key = KeyCode::Enter.into();
         }
+        // Windows reports the characters behind the AltGr key, such as @, in this way.
+        let alt_gr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        if cfg!(windows) && key.modifiers.contains(alt_gr) && matches!(key.code, KeyCode::Char(_)) {
+            key.modifiers -= alt_gr;
+        }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && key.code == KeyCode::Char('c') {
             return self.act(Action::Quit);
@@ -1700,6 +1705,15 @@ pub mod tests {
         stage.typed("abba");
         stage.app.terminal_event(Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)));
         assert_eq!(stage.sent(), [Command::Search("abba".into())]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn characters_behind_alt_gr_can_be_typed() {
+        let mut stage = Stage::new(100, 30);
+        let alt_gr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        stage.app.terminal_event(Event::Key(KeyEvent::new(KeyCode::Char('@'), alt_gr)));
+        assert_eq!(stage.press(KeyCode::Enter), [Command::Search("@".into())]);
     }
 
     #[test]

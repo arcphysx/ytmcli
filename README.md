@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/arcphysx/ytmcli/releases/latest"><img src="https://img.shields.io/github/v/release/arcphysx/ytmcli?style=flat-square&amp;labelColor=22143f&amp;color=ff5cab&amp;label=version" alt="Newest version"></a>
   <a href="https://github.com/arcphysx/ytmcli/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/arcphysx/ytmcli/release.yml?event=push&amp;style=flat-square&amp;labelColor=22143f" alt="Build status"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/runs_on-macOS_%7C_Linux-4fdfe8?style=flat-square&amp;labelColor=22143f" alt="Runs on macOS and Linux"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/runs_on-macOS_%7C_Linux_%7C_Windows-4fdfe8?style=flat-square&amp;labelColor=22143f" alt="Runs on macOS, Linux and Windows"></a>
   <a href="#how-it-works"><img src="https://img.shields.io/badge/made_with-Rust-ff8a4c?style=flat-square&amp;labelColor=22143f&amp;logo=rust&amp;logoColor=fbeed4" alt="Made with Rust"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/arcphysx/ytmcli?style=flat-square&amp;labelColor=22143f&amp;color=ffd166" alt="MIT License"></a>
 </p>
@@ -50,6 +50,15 @@ use the sandbox that protects you from web pages.
 There is no download for Macs with an Intel processor. You can still
 [build ytmcli yourself](#build) on one.
 
+On Windows 10 and 11, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/arcphysx/ytmcli/main/install.ps1 | iex
+```
+
+This puts everything into `%LOCALAPPDATA%\Programs\ytmcli` and that folder on your
+PATH, without administrator rights. [Windows](#windows) says what is different there.
+
 The app is called ytmcli, its command is `ytm`. Type that to start it.
 
 The download has about 5 MB, and an update about 3 MB.
@@ -67,7 +76,8 @@ from the shell. Every update is signed by the author, and ytmcli refuses any oth
 The installer offers to set up your shell, so that the tab key completes ytm's
 commands: `ytm pl⇥`, or `ytm ⇥⇥` to see all of them. `ytm completions` does the
 same later. It works in zsh, bash and fish, and adds a few marked lines to the
-file that your shell reads when it starts.
+file that your shell reads when it starts. For PowerShell, it prints the line that you
+can add yourself.
 
 ### Uninstall
 
@@ -77,8 +87,8 @@ ytm uninstall
 
 It shows what it will remove and asks before it does: the app and its command,
 your settings, the sign-in with its keychain entry if there is one, and the lines for
-the tab key. Your Google account and your playlists stay as they are, and so do themes
-that you have made yourself.
+the tab key or the entry in your PATH. Your Google account and your playlists stay as
+they are, and so do themes that you have made yourself.
 
 ## Benchmark
 
@@ -141,8 +151,9 @@ the sound and plays it.
 - **You choose how a Mac keeps your sign-in.** ytmcli asks when you sign in. A
   private folder is the default and never asks for a password. The keychain also
   protects copies of your files, such as backups, but macOS then asks for your
-  password after every update of ytmcli. The settings can change it later. Neither
-  protects your sign-in from a harmful program that you run yourself.
+  password after every update of ytmcli. The settings can change it later. On Windows,
+  the sign-in is always encrypted for your Windows account. None of this protects it
+  from a harmful program that you run yourself.
 - **Signing out forgets everything.** ytmcli deletes the sign-in and all that it
   knows about your account. That works without an internet connection too.
 - **What you play counts.** If you are signed in, a song that you have listened to for
@@ -267,7 +278,7 @@ ytm login --window    # use a small window of ytmcli's own
 
 ytmcli uses its own window by itself if you have none of these browsers. Google refuses
 such windows for some accounts and says that "this browser or app may not be secure".
-Then use another way.
+Then use another way. There is no such window on Windows, where everybody has Edge.
 
 To use another browser made from Chromium, set `YTMCLI_BROWSER` to its program.
 
@@ -327,7 +338,8 @@ compares it with others.
 ## Build
 
 You need a current [Rust](https://rustup.rs) toolchain. On a Mac, the command line tools
-of Xcode are the only other thing, and on Linux these packages:
+of Xcode are the only other thing. [Windows](#windows) needs the C++ tools of Visual
+Studio, and Linux these packages:
 
 ```sh
 # Debian and Ubuntu
@@ -350,6 +362,22 @@ mkdir -p ~/.local/bin
 ln -s "$PWD/target/ytmcli/ytm" ~/.local/bin/ytm
 ~/.local/bin/ytm completions   # lets your shell find it, and the tab key complete it
 ```
+
+### Windows
+
+- **The programs are not signed with a certificate**, because these cost money every
+  year. If Windows says that it "protected your PC" from a file that you have downloaded
+  yourself, "More info" and "Run anyway" start it. The installer compares its download
+  with the checksum of the release, and updates have to be signed by the author.
+- **Smart App Control blocks ytmcli.** Some new computers with Windows 11 have this
+  turned on, and it allows no exceptions. Without it, Windows checks no other program
+  this way either, and some versions of Windows can't turn it on again. So think twice
+  before you turn it off for ytmcli.
+- It looks best in Windows Terminal, which Windows 11 opens by itself. Windows 10 has it
+  in the Microsoft Store.
+- To build it, you need the C++ tools of
+  [Visual Studio](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022).
+  Start `target\ytmcli\ytm.exe` then.
 
 ### Linux
 
@@ -382,9 +410,9 @@ cargo xtask version minor   # or major, patch, or a version such as 1.2.3
 
 It puts the new number into `Cargo.toml`, `Cargo.lock` and the changelog, and
 prints the commands to commit, tag and push it. GitHub then builds that tag for all
-three kinds of computers, as a draft that nobody sees yet. Each kind gets three files:
-one for the installer, a smaller one for updates, and a nearly empty one called
-`chromium`, without which version 0.2 can't update. When it is done, sign and publish
+four kinds of computers, as a draft that nobody sees yet. Each kind gets one file for
+the installer and a smaller one for updates. Macs and Linux also get a nearly empty one
+called `chromium`, without which version 0.2 can't update. When it is done, sign and publish
 it. From then on, installed copies offer it as an update.
 
 ```sh
@@ -400,17 +428,18 @@ copies know its public half, `crates/ytmcli/release-key.pub`.
 - **Never store it on GitHub.** It is what keeps somebody who gets into the
   repository from sending an update to everybody. They could still change what the
   next draft is built from, so look at the commits before you sign.
-- The first installation is not covered: `install.sh` trusts GitHub.
+- The first installation is not covered: `install.sh` and `install.ps1` trust GitHub.
 
 `cargo xtask stats` shows how many people have opened, cloned and downloaded ytmcli.
 GitHub counts them, ytmcli itself does not. It also needs `gh`, and write access to
 the repository. GitHub deletes the views and clones after two weeks, so the command
 saves them in `~/.config/ytmcli-release/stats.json`.
 
-GitHub runs the tests for every push, on macOS and Linux. Once a day it also asks the
+GitHub runs the tests for every push, on macOS, Linux and Windows. They also install
+ytmcli, update it and remove it like a user. Once a day, macOS and Linux also ask the
 real servers of YouTube Music and LRCLIB, without an account, whether ytmcli still works
-with them. If something fails twice on both systems, an issue says what, and closes itself
-when everything works again. You can ask at any time, too:
+with them. If something fails twice on both systems, an issue says what, and closes
+itself when everything works again. You can ask at any time, too:
 
 ```sh
 cargo test -p ytmcli -p ytmcli-engine -- --ignored    # on your computer
@@ -437,7 +466,7 @@ stop commits that contain secrets, or your computer's or your own name.
 | `xtask` | builds, packages, signs and publishes everything, and shows the statistics |
 
 Your settings, your own themes and your Google session live in `~/Library/Application Support/ytmcli` on
-macOS and `~/.local/share/ytmcli` on Linux.
+macOS, `~/.local/share/ytmcli` on Linux and `%LOCALAPPDATA%\ytmcli` on Windows.
 
 ## License
 

@@ -11,13 +11,12 @@ use aws_lc_rs::{
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use std::{
-    env,
-    fs::{self, DirBuilder, OpenOptions},
+    env, fs,
     io::{Write, stdin, stdout},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command,
 };
+use ytmcli_protocol::{paths, system};
 
 /// Makes the secret key easy to recognize, for people and for the secret scanner.
 const MARK: &str = "ytmcli-secret-key-";
@@ -27,7 +26,7 @@ const ABOUT: &str = "\
 # whoever has it can give them any update.
 ";
 /// The ones called chromium are nearly empty: `package.rs` says why.
-const ARCHIVES: [&str; 9] = [
+const ARCHIVES: [&str; 11] = [
     "chromium-linux-arm64.tar.xz",
     "chromium-linux-x64.tar.xz",
     "chromium-macos-arm64.tar.xz",
@@ -37,6 +36,8 @@ const ARCHIVES: [&str; 9] = [
     "ytmcli-linux-x64.tar.xz",
     "ytmcli-macos-arm64.tar.gz",
     "ytmcli-macos-arm64.tar.xz",
+    "ytmcli-windows-x64.tar.gz",
+    "ytmcli-windows-x64.tar.xz",
 ];
 
 /// The public half, which every copy of ytmcli carries.
@@ -49,8 +50,7 @@ fn secret_file() -> Result<PathBuf> {
     if let Some(path) = env::var_os("YTMCLI_SIGNING_KEY").filter(|path| !path.is_empty()) {
         return Ok(path.into());
     }
-    let home = env::var_os("HOME").context("the HOME variable is not set")?;
-    Ok(Path::new(&home).join(".config/ytmcli-release/signing-key"))
+    Ok(paths::user()?.join(".config/ytmcli-release/signing-key"))
 }
 
 /// Makes the key. There is only ever one.
@@ -67,8 +67,8 @@ pub fn create_key(root: &Path) -> Result<()> {
     let key = Ed25519KeyPair::generate().ok().context("cannot make a key")?;
     let seed: Option<Curve25519SeedBin> = key.seed().ok().and_then(|seed| seed.as_be_bytes().ok());
     let seed = seed.context("cannot read the key")?;
-    DirBuilder::new().recursive(true).mode(0o700).create(secret.parent().context("the key needs a folder")?)?;
-    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&secret)?;
+    system::private_folder().recursive(true).create(secret.parent().context("the key needs a folder")?)?;
+    let mut file = system::private_file().open(&secret)?;
     writeln!(file, "{ABOUT}{MARK}{}", hex(seed.as_ref()))?;
     fs::write(&public, format!("{}\n{}\n", known.trim_end(), hex(key.public_key().as_ref())))?;
     println!("The secret key is in {}.", secret.display());
@@ -77,10 +77,8 @@ pub fn create_key(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Signs the draft that GitHub has built for this version, and publishes it.
-pub fn publish(root: &Path) -> Result<()> {
-    let version = env!("CARGO_PKG_VERSION");
-    let tag = format!("v{version}");
+/// The key of this computer, if it is the one that this ytmcli trusts.
+fn own_key(root: &Path) -> Result<Ed25519KeyPair> {
     let secret = secret_file()?;
     let secret = fs::read_to_string(&secret)
         .with_context(|| format!("the key that signs releases is not in {}", secret.display()))?;
@@ -90,7 +88,20 @@ pub fn publish(root: &Path) -> Result<()> {
         public_keys(&fs::read_to_string(public_file(root))?).any(|known| known == own),
         "this key is not the one that ytmcli trusts"
     );
+    Ok(key)
+}
 
+/// Signs a release of this version in a folder, for tests. `publish` does it for real ones.
+pub fn sign_folder(root: &Path, folder: &Path) -> Result<()> {
+    let sums = fs::read_to_string(folder.join("SHA256SUMS"))?;
+    Ok(fs::write(folder.join("SHA256SUMS.sig"), sign(&own_key(root)?, env!("CARGO_PKG_VERSION"), &sums))?)
+}
+
+/// Signs the draft that GitHub has built for this version, and publishes it.
+pub fn publish(root: &Path) -> Result<()> {
+    let version = env!("CARGO_PKG_VERSION");
+    let tag = format!("v{version}");
+    let key = own_key(root)?;
     let release = |action: &str| {
         let mut gh = Command::new("gh");
         gh.current_dir(root).args(["release", action, &tag, "--repo", env!("CARGO_PKG_REPOSITORY")]);
@@ -105,7 +116,7 @@ pub fn publish(root: &Path) -> Result<()> {
     }
 
     let folder = env::temp_dir().join(format!("ytmcli-publish-{}", std::process::id()));
-    DirBuilder::new().mode(0o700).create(&folder)?;
+    system::private_folder().create(&folder)?;
     let result = (|| {
         run(release("download").args(["--pattern", "SHA256SUMS", "--pattern", "VERSION", "--dir"]).arg(&folder))?;
         ensure!(fs::read_to_string(folder.join("VERSION"))?.trim() == version, "the draft is another version");

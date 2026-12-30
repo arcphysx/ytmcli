@@ -5,7 +5,7 @@ use crate::{
     browser, covers,
     engine::{self, Commands, Engine},
     images::{Images, Way},
-    lyrics,
+    lyrics, paste,
     settings::Settings,
     theme::{self, Themes},
     touchbar, ui,
@@ -16,14 +16,14 @@ use anyhow::Result;
 use ratatui::{
     DefaultTerminal,
     crossterm::{
-        event::{self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
+        event::{self, DisableMouseCapture, EnableMouseCapture},
         execute,
         style::Print,
     },
 };
 use std::{
     io::{Write, stdout},
-    os::unix::process::CommandExt,
+    path::Path,
     process,
     sync::{
         Arc,
@@ -93,8 +93,7 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
     match app.exit {
         Some(Exit::Detach) => Ok(Some("The music keeps playing. `ytm` brings this screen back, `ytm quit` stops it.")),
         Some(Exit::Restart) => match workshop.installation {
-            // This only returns when it fails.
-            Some(installation) => Err(process::Command::new(installation.program()).exec().into()),
+            Some(installation) => Err(continue_as(&installation.program()).into()),
             None => Ok(None),
         },
         _ => {
@@ -103,6 +102,21 @@ pub fn run(installation: Option<Installation>) -> Result<Option<&'static str>> {
             }
             Ok(None)
         }
+    }
+}
+
+/// Turns this program into another one. Only returns if that fails.
+#[cfg(unix)]
+fn continue_as(program: &Path) -> std::io::Error {
+    std::os::unix::process::CommandExt::exec(&mut process::Command::new(program))
+}
+
+/// Windows can't do that, so this program waits for the other one.
+#[cfg(windows)]
+fn continue_as(program: &Path) -> std::io::Error {
+    match process::Command::new(program).status() {
+        Ok(status) => process::exit(status.code().unwrap_or(1)),
+        Err(error) => error,
     }
 }
 
@@ -304,17 +318,17 @@ impl Screen {
         let screen = Self(ratatui::try_init()?);
         let restore = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic| {
-            let _ = execute!(stdout(), Print(touchbar::restore()), DisableBracketedPaste, DisableMouseCapture);
+            let _ = execute!(stdout(), Print(touchbar::restore()), Print(paste::OFF), DisableMouseCapture);
             restore(panic);
         }));
-        execute!(stdout(), EnableMouseCapture, EnableBracketedPaste, Print(touchbar::labels()))?;
+        execute!(stdout(), EnableMouseCapture, Print(paste::ON), Print(touchbar::labels()))?;
         Ok(screen)
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = execute!(stdout(), Print(touchbar::restore()), DisableBracketedPaste, DisableMouseCapture);
+        let _ = execute!(stdout(), Print(touchbar::restore()), Print(paste::OFF), DisableMouseCapture);
         ratatui::restore();
     }
 }

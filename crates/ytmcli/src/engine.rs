@@ -4,11 +4,12 @@ use crate::{browser, keychain, settings::Settings, update::Installation};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     collections::VecDeque,
-    env, fs,
+    env,
+    env::consts::EXE_SUFFIX,
+    fs,
     fs::File,
     io,
     io::{BufRead, BufReader, Write},
-    os::unix::{net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     thread,
@@ -16,6 +17,7 @@ use std::{
 };
 use ytmcli_protocol::{
     Command, EngineMessage, Reply, Request, Response, Session, VERSION, clean_text, decode, encode, paths,
+    system::{UnixStream, detach},
 };
 
 /// The version of this program. The engine carries the same one.
@@ -234,7 +236,7 @@ pub fn remove_folder(folder: &Path) -> io::Result<()> {
 fn wait_until_gone() -> Result<()> {
     let path = paths::socket()?;
     let started = Instant::now();
-    while path.exists() && UnixStream::connect(&path).is_ok() {
+    while UnixStream::connect(&path).is_ok() {
         ensure!(started.elapsed() < QUIT_LIMIT, "the running engine does not quit");
         thread::sleep(Duration::from_millis(50));
     }
@@ -256,14 +258,8 @@ fn launch() -> Result<Child> {
     if !in_keychain {
         command.arg("--no-keychain");
     }
-    command
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        // Keeps playing when this terminal closes, and ignores its Ctrl+C.
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("cannot start the player engine at {}", program.display()))
+    command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    detach(&mut command).spawn().with_context(|| format!("cannot start the player engine at {}", program.display()))
 }
 
 fn chosen_program() -> Option<PathBuf> {
@@ -289,7 +285,7 @@ fn program() -> Result<PathBuf> {
         "engine/ytmcli-engine"
     };
     // The second one is where Cargo puts it.
-    let mut places = [installed, "ytmcli-engine"].into_iter().map(|place| folder.join(place));
+    let mut places = [installed, "ytmcli-engine"].into_iter().map(|place| folder.join(format!("{place}{EXE_SUFFIX}")));
     places.find(|program| program.exists()).context("the player engine is missing. `cargo build` makes it")
 }
 

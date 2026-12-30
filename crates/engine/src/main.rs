@@ -64,8 +64,10 @@ fn main() -> anyhow::Result<()> {
     let news = hub.clone();
     #[cfg(target_os = "macos")]
     let key = (!has("--no-keychain")).then_some(vault::keychain as fn() -> _);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let key = None;
+    #[cfg(windows)]
+    let key = Some(vault::windows_key as fn() -> _);
     let session = Session::new(Vault::new(paths::session()?, key));
     let youtube = Arc::new(YouTube::new(session, Shelf(paths::cache()?), move |session| news.set_session(session)));
     let (sender, events) = channel();

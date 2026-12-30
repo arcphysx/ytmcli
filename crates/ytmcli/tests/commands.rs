@@ -3,7 +3,6 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    os::unix::{fs::symlink, net::UnixListener},
     path::PathBuf,
     process::{Command as Process, Output},
     sync::mpsc::{Receiver, channel},
@@ -11,10 +10,12 @@ use std::{
 };
 use ytmcli_protocol::{
     Change, Choice, Command, EngineMessage, Lyrics, Player, Playlist, Queue, Reply, Request, Response, Session, Track,
-    VERSION, Visibility, decode, encode,
+    VERSION, Visibility, decode, encode, system::UnixListener,
 };
 
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
+/// A program that does not run an engine.
+const NO_ENGINE: &str = if cfg!(windows) { r"C:\Windows\System32\where.exe" } else { "/usr/bin/false" };
 
 struct Home(PathBuf);
 
@@ -28,7 +29,7 @@ impl Home {
 
     fn run(&self, arguments: &[&str]) -> Output {
         let mut program = Process::new(env!("CARGO_BIN_EXE_ytm"));
-        program.args(arguments).env("YTMCLI_HOME", &self.0).env("YTMCLI_ENGINE", "/usr/bin/false").output().unwrap()
+        program.args(arguments).env("YTMCLI_HOME", &self.0).env("YTMCLI_ENGINE", NO_ENGINE).output().unwrap()
     }
 
     /// Serves the socket and reports the commands that arrive.
@@ -223,7 +224,8 @@ fn without_an_engine_nothing_starts_by_accident() {
     assert!(home.run(&["quit"]).status.success());
     let failed = home.run(&["search", "x"]);
     assert!(!failed.status.success() && text(&failed).contains("the player engine stopped"));
-    assert!(text(&failed).contains("It was /usr/bin/false, because YTMCLI_ENGINE is set"), "{}", text(&failed));
+    let hint = format!("It was {NO_ENGINE}, because YTMCLI_ENGINE is set");
+    assert!(text(&failed).contains(&hint), "{}", text(&failed));
 }
 
 #[test]
@@ -309,7 +311,7 @@ fn people_make_and_choose_themes() {
     assert!(error(&["theme", "nothing"]).contains("there is no theme called \"nothing\". There are: Sunset Drive"));
 
     let answer = text(&home.run(&["themes", "new", "My", "Theme"]));
-    assert!(answer.contains("themes/my-theme.toml") && answer.contains("ytm theme my-theme"));
+    assert!(answer.contains("my-theme.toml") && answer.contains("ytm theme my-theme"));
     assert!(error(&["themes", "new", "my theme"]).contains("exists already"));
     assert!(error(&["themes", "new", "★"]).contains("needs a letter"));
     let checked = home.run(&["themes", "check", "my-theme"]);
@@ -340,15 +342,17 @@ fn versions_can_be_asked_for() {
 #[test]
 fn shells_learn_the_commands() {
     let home = Home::new("shells");
-    for shell in ["zsh", "bash", "fish"] {
+    for shell in ["zsh", "bash", "fish", "powershell"] {
         let rules = text(&home.run(&["completions", shell]));
         assert!(rules.contains("playlist") && rules.contains("uninstall"), "{shell}");
     }
 }
 
 /// Everything goes, except what somebody else has put there.
+#[cfg(unix)]
 #[test]
 fn uninstalling_removes_what_belongs_to_ytmcli() {
+    use std::os::unix::fs::symlink;
     let home = Home::new("gone");
     let user = home.0.join("user");
     let (data, versions, programs) = (user.join("data"), user.join(".local/lib/ytmcli"), user.join(".local/bin"));

@@ -158,7 +158,9 @@ mod tests {
     #[test]
     fn every_library_has_its_license() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let targets =
+            ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"];
+        for target in targets {
             let all = notices(root, target).unwrap();
             // A usual one, C code in folders, the decoder, and JavaScript.
             let texts =

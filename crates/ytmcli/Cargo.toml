@@ -34,3 +34,10 @@ ureq = { version = "3.6", default-features = false, features = ["gzip", "rustls-
 ytmcli-protocol.workspace = true
 # Without its default features, it has no unsafe code.
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+junction = "2"
+# A running program can't delete itself there. This knows the way around that.
+self-replace = "1"
+# The newest one that shares its parts with the libraries for sound.
+windows-registry = "0.6"

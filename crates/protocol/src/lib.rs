@@ -5,6 +5,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 pub mod paths;
+pub mod system;
 
 /// Raised whenever a message changes shape, so that a running engine from an
 /// older build is replaced instead of misunderstood.

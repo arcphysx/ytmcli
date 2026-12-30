@@ -2,10 +2,17 @@
 
 use anyhow::{Result, bail, ensure};
 use ratatui::crossterm::{
-    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers},
-    execute, terminal,
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute,
+    style::Print,
+    terminal,
 };
 use std::io::{IsTerminal, Read, stdin, stdout};
+
+/// Tell the terminal to hand over what someone pastes in one piece. On Windows, the
+/// marks around it would arrive as if someone had typed them, the first one as Esc.
+pub const ON: &str = if cfg!(windows) { "" } else { "\x1b[?2004h" };
+pub const OFF: &str = if cfg!(windows) { "" } else { "\x1b[?2004l" };
 
 /// Reads what the user pastes after this hint, or what another program sends.
 pub fn pasted(hint: &str) -> Result<String> {
@@ -51,14 +58,14 @@ impl Raw {
     fn start() -> Result<Self> {
         terminal::enable_raw_mode()?;
         let raw = Self;
-        execute!(stdout(), EnableBracketedPaste)?;
+        execute!(stdout(), Print(ON))?;
         Ok(raw)
     }
 }
 
 impl Drop for Raw {
     fn drop(&mut self) {
-        let _ = execute!(stdout(), DisableBracketedPaste);
+        let _ = execute!(stdout(), Print(OFF));
         let _ = terminal::disable_raw_mode();
     }
 }

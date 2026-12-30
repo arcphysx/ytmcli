@@ -10,10 +10,6 @@ use crate::{
 use std::{
     fs, io,
     io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::Path,
     sync::{
         Arc,
@@ -22,7 +18,10 @@ use std::{
     thread,
     time::Duration,
 };
-use ytmcli_protocol::{Change, Command, Reply, Request, decode, encode};
+use ytmcli_protocol::{
+    Change, Command, Reply, Request, decode, encode,
+    system::{UnixListener, UnixStream},
+};
 
 #[derive(Clone)]
 pub struct Engine {
@@ -108,7 +107,8 @@ pub fn listen(path: &Path) -> io::Result<Option<UnixListener>> {
         _ => {}
     }
     let listener = UnixListener::bind(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     Ok(Some(listener))
 }
 
@@ -163,7 +163,8 @@ mod tests {
         drop(UnixListener::bind(&path).unwrap());
 
         let listener = listen(&path).unwrap().expect("the stale socket is replaced");
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
         let (player, events) = channel();
         let youtube =
             Arc::new(YouTube::new(Session::new(Vault::new(path.clone(), None)), Shelf(directory.clone()), |_| {}));

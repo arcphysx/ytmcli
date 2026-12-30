@@ -6,6 +6,10 @@
 //! it has closed does it open that folder once more, out of sight, and hand over
 //! YouTube's cookies through its interface for developers.
 
+#[cfg_attr(unix, path = "browser_unix.rs")]
+#[cfg_attr(windows, path = "browser_windows.rs")]
+mod system;
+
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -13,7 +17,6 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, BufRead, BufReader, Write},
-    os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -24,32 +27,16 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use ytmcli_protocol::paths;
+use ytmcli_protocol::{
+    paths,
+    system::{detach, private_folder},
+};
 
 /// Names another browser, which has to be made from Chromium.
 const OVERRIDE: &str = "YTMCLI_BROWSER";
-/// The browsers that this works with: how systems call them, and their programs.
-#[cfg(target_os = "macos")]
-const KNOWN: [(&str, &[&str]); 5] = [
-    ("Brave Browser", &["Brave Browser"]),
-    ("Google Chrome", &["Google Chrome"]),
-    ("Microsoft Edge", &["Microsoft Edge"]),
-    ("Chromium", &["Chromium"]),
-    ("Vivaldi", &["Vivaldi"]),
-];
-#[cfg(not(target_os = "macos"))]
-const KNOWN: [(&str, &[&str]); 5] = [
-    ("brave", &["brave-browser", "brave-browser-stable", "brave"]),
-    ("chrome", &["google-chrome", "google-chrome-stable"]),
-    ("edge", &["microsoft-edge", "microsoft-edge-stable"]),
-    ("chromium", &["chromium", "chromium-browser"]),
-    ("vivaldi", &["vivaldi", "vivaldi-stable"]),
-];
 /// What a browser's cookies look like on the disk once someone has signed in. The
 /// values are encrypted, but not the names.
 const SIGNED_IN: &[u8] = b".youtube.comLOGIN_INFO";
-/// The browser reads questions from 3 and answers on 4.
-const CONNECT: &str = r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null 2>&1"#;
 const START_LIMIT: Duration = Duration::from_secs(10);
 const QUIT_LIMIT: Duration = Duration::from_secs(8);
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
@@ -73,7 +60,7 @@ impl Guest {
 
     fn open_in(program: PathBuf, folder: PathBuf, start: &str) -> Result<Self> {
         remove(&folder)?;
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
+        private_folder().recursive(true).create(&folder)?;
         let process = match command(&program, &folder).arg(start).spawn() {
             Ok(process) => process,
             Err(error) => {
@@ -83,8 +70,7 @@ impl Guest {
         };
         let mut guest = Self { program, folder, process };
         let started = Instant::now();
-        // It makes this link when it settles in.
-        while fs::symlink_metadata(guest.folder.join("SingletonLock")).is_err() {
+        while !system::has_settled(&guest.folder) {
             ensure!(!guest.has_quit(), "it has quit");
             ensure!(started.elapsed() < START_LIMIT, "it takes too long");
             thread::sleep(Duration::from_millis(50));
@@ -99,7 +85,9 @@ impl Guest {
         let (is_wanted, (done, end)) = (Arc::new(AtomicBool::new(true)), channel());
         let goes_on = is_wanted.clone();
         thread::spawn(move || {
-            while goes_on.load(Ordering::Relaxed) && !self.is_signed_in() && !self.has_quit() {
+            let is_done =
+                |guest: &mut Self| guest.is_signed_in() || system::has_arrived(&guest.folder) || guest.has_quit();
+            while goes_on.load(Ordering::Relaxed) && !is_done(&mut self) {
                 thread::sleep(LOOK_EVERY);
             }
             self.close();
@@ -129,7 +117,7 @@ impl Guest {
 
     /// Lets the browser quit by itself, because it writes its last cookies then.
     fn close(&mut self) {
-        let _ = Command::new("/bin/kill").arg(self.process.id().to_string()).status();
+        system::ask_to_quit(&self.process);
         let asked = Instant::now();
         while !self.has_quit() && asked.elapsed() < QUIT_LIMIT {
             thread::sleep(Duration::from_millis(50));
@@ -140,26 +128,23 @@ impl Guest {
 
     /// Asks the browser for YouTube's cookies in the folder.
     fn cookies(&self) -> Result<String> {
-        let mut browser = Command::new("/bin/sh");
-        browser.args(["-c", CONNECT]).arg(&self.program).args(options(&self.folder));
-        browser.args(["--headless=new", "--remote-debugging-pipe", "about:blank"]);
-        let mut browser = browser.stdin(Stdio::piped()).stdout(Stdio::piped()).process_group(0).spawn()?;
-        let (mut questions, answers) = (browser.stdin.take(), browser.stdout.take());
-        let mut ask = |id: u32, method: &str| {
-            let questions = questions.as_mut().context("the browser is deaf")?;
-            Ok::<_, anyhow::Error>(write!(questions, "{}\0", json!({ "id": id, "method": method }))?)
-        };
+        let mut command = Command::new(&self.program);
+        command.args(options(&self.folder)).args(["--headless=new", "about:blank"]);
+        let (mut browser, mut questions, answers) = system::connect(&command)?;
+        let mut ask = |id: u32, method: &str| write!(questions, "{}\0", json!({ "id": id, "method": method }));
         let (send, receive) = channel();
-        let answers = BufReader::new(answers.context("the browser is mute")?);
         thread::spawn(move || {
-            let parsed = answers.split(0).map_while(Result::ok).filter_map(|text| serde_json::from_slice(&text).ok());
+            let parsed = BufReader::new(answers)
+                .split(0)
+                .map_while(Result::ok)
+                .filter_map(|text| serde_json::from_slice(&text).ok());
             for answer in parsed {
                 if send.send(answer).is_err() {
                     break;
                 }
             }
         });
-        let result = ask(1, "Storage.getCookies").and_then(|()| {
+        let result = ask(1, "Storage.getCookies").context("the browser is deaf").and_then(|()| {
             loop {
                 let answer: Value = receive.recv_timeout(ANSWER_LIMIT).context("the browser does not answer")?;
                 if answer["id"] == 1 {
@@ -235,17 +220,13 @@ fn remove(folder: &Path) -> io::Result<()> {
 fn options(folder: &Path) -> Vec<OsString> {
     let mut place = OsString::from("--user-data-dir=");
     place.push(folder);
-    let mut options = vec![place, "--no-first-run".into(), "--no-default-browser-check".into()];
-    if cfg!(target_os = "linux") {
-        // The folder is gone in a few minutes. That is not worth a question about the keyring.
-        options.push("--password-store=basic".into());
-    }
-    options
+    let usual = ["--no-first-run", "--no-default-browser-check"];
+    [place].into_iter().chain(usual.iter().chain(system::OPTIONS).map(Into::into)).collect()
 }
 
 fn command(program: &Path, folder: &Path) -> Command {
     let mut command = Command::new(program);
-    command.args(options(folder)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    detach(command.args(options(folder)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
     command
 }
 
@@ -264,51 +245,13 @@ fn find() -> Option<PathBuf> {
     if let Some(chosen) = env::var_os(OVERRIDE) {
         return (!chosen.is_empty()).then(|| chosen.into());
     }
-    let usual = usual().unwrap_or_default();
-    let mut known = KNOWN;
+    let usual = system::usual().unwrap_or_default();
+    let mut known = system::KNOWN;
     known.sort_by_key(|(name, _)| !usual.contains(name));
-    known.iter().flat_map(|(_, programs)| programs.iter()).find_map(|program| locate(program))
+    known.iter().flat_map(|(_, programs)| programs.iter()).find_map(|program| system::locate(program))
 }
 
-/// What the system calls the browser that opens links.
-#[cfg(target_os = "macos")]
-fn usual() -> Option<String> {
-    use objc2_app_kit::NSWorkspace;
-    use objc2_foundation::{NSURL, ns_string};
-    let link = NSURL::URLWithString(ns_string!("https://music.youtube.com"))?;
-    NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&link)?.path().map(|path| path.to_string())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn usual() -> Option<String> {
-    let answer = Command::new("xdg-settings").args(["get", "default-web-browser"]).stderr(Stdio::null()).output();
-    answer.ok().map(|answer| String::from_utf8_lossy(&answer.stdout).to_lowercase())
-}
-
-#[cfg(target_os = "macos")]
-fn locate(program: &str) -> Option<PathBuf> {
-    let own = paths::user().map(|user| user.join("Applications")).ok();
-    let places = [Some("/Applications".into()), own].into_iter().flatten();
-    let mut programs = places.map(|place| place.join(format!("{program}.app/Contents/MacOS/{program}")));
-    programs.find(|program| program.exists())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn locate(program: &str) -> Option<PathBuf> {
-    let places = env::var_os("PATH")?;
-    env::split_paths(&places).map(|place| place.join(program)).find(|program| program.is_file() && !is_snap(program))
-}
-
-/// Snap keeps its browsers away from ytmcli's folder.
-#[cfg(not(target_os = "macos"))]
-fn is_snap(program: &Path) -> bool {
-    let target = fs::canonicalize(program).unwrap_or_default();
-    let is_script = |target: &Path| fs::metadata(target).is_ok_and(|file| file.len() < 1 << 14);
-    target.ends_with("snap")
-        || (is_script(&target) && fs::read_to_string(&target).is_ok_and(|text| text.contains("/snap/")))
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

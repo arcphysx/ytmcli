@@ -30,6 +30,7 @@ fn main() -> Result<()> {
         ["package"] => (true, true),
         ["version", wanted] => return version::set(root, wanted),
         ["publish"] => return signing::publish(root),
+        ["sign", folder] => return signing::sign_folder(root, Path::new(folder)),
         ["key"] => return signing::create_key(root),
         ["stats"] => return stats::show(),
         _ => bail!(

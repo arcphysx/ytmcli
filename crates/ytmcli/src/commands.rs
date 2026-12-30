@@ -420,6 +420,7 @@ Your own browser can sign in for ytmcli:
   1  Open a private window and sign in at https://music.youtube.com
   2  Open the developer tools there, and their Network tab. Filter for \"browse\"
   3  Click on Explore. Then right-click the new line and choose Copy > Copy as cURL
+     (on Windows: Copy as cURL (bash))
   4  Close the window without signing out, or Google ends this sign-in soon
 
 Paste it here. For your safety, it stays invisible.";

@@ -10,6 +10,11 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 aws-lc-rs.workspace = true
+# The archives of a release. All three are already part of ytmcli.
+flate2 = "1"
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["encoder", "std", "xz"] }
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+ytmcli-protocol.workspace = true
