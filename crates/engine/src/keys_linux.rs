@@ -200,7 +200,7 @@ impl Remote {
         let mut facts = HashMap::from([("mpris:trackid", song_path(&self.shown).into())]);
         if let Some(track) = &self.shown.track {
             facts.insert("mpris:length", ((self.shown.duration * SECOND) as i64).into());
-            facts.insert("mpris:artUrl", track.cover.as_str().into());
+            facts.insert("mpris:artUrl", self.shown.cover().into());
             facts.insert("xesam:title", track.title.as_str().into());
             facts.insert("xesam:artist", vec![track.artist.as_str()].into());
             facts.insert("xesam:album", track.album.as_str().into());
