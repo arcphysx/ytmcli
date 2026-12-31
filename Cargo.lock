@@ -4273,6 +4273,7 @@ dependencies = [
  "rtrb",
  "rustls",
  "security-framework",
+ "serde",
  "serde_json",
  "symphonia-codec-aac",
  "symphonia-core",

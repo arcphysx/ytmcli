@@ -7,6 +7,15 @@ from before.
 
 ## Unreleased
 
+- **ytmcli remembers your music.** When the background player quits, after 30 minutes
+  without music or with `ytm quit`, the song, the place in it and the queue are still there
+  the next time. `ytm play` goes on where you stopped.
+- **It needs less than half of the memory.** On a Mac, the background player went from
+  29 MB to 11 MB while music plays, and from 24 MB to 9 MB while it is paused. The
+  full-screen player went from 8 MB to 3 MB. Linux and Windows get a part of this, which
+  has not been measured.
+- With Premium, the background player keeps another 4 MB on the disk instead of in memory.
+
 ## 0.5.0 (2026-12-30)
 
 - **ytmcli runs on Windows**, with the same player and commands as on macOS and Linux. One

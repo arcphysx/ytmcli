@@ -3,6 +3,7 @@
 mod changes;
 
 use crate::{
+    answer,
     codes::{self, Codes, Shelf},
     mp4,
     parse::{self, Listing, Member, Visitor},
@@ -31,6 +32,9 @@ const SONGS_ONLY: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
 const RADIO: &str = "wAEB";
 /// The page with the user's playlists.
 const LIBRARY: &str = "FEmusic_liked_playlists";
+/// How many bytes a connection keeps ready for reading and for writing. The heads
+/// of messages have to fit in, and those with cookies are long.
+const BUFFERS: (usize, usize) = (64 << 10, 32 << 10);
 /// How many songs of earlier lists are remembered.
 const KNOWN: usize = 2_000;
 /// How many times a long list is continued, by about 100 songs each.
@@ -111,6 +115,8 @@ impl YouTube {
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(SAFARI)
+            .input_buffer_size(BUFFERS.0)
+            .output_buffer_size(BUFFERS.1)
             .build();
         Self {
             agent: agent.into(),
@@ -271,7 +277,7 @@ impl YouTube {
         }
         let (answer, renewed) = self.outcome(request.send_json(question).and_then(|mut answer| {
             let renewed = set_cookies(&answer);
-            Ok((answer.body_mut().read_json()?, renewed))
+            Ok((answer::read(answer.body_mut(), what)?, renewed))
         }))?;
         if visitor.member.is_some() {
             self.renew(&renewed);
@@ -354,7 +360,8 @@ impl YouTube {
         });
         let request = self.agent.post(PLAYER).header("X-YouTube-Client-Name", "101");
         let request = request.header("X-YouTube-Client-Version", "1.02").header("X-Goog-Visitor-Id", &visitor.id);
-        let answer = self.outcome(request.send_json(question).and_then(|mut answer| answer.body_mut().read_json()))?;
+        let answer = request.send_json(question).and_then(|mut answer| answer::read(answer.body_mut(), "player"));
+        let answer = self.outcome(answer)?;
         let playable = parse::playable(&answer).map_err(Failure::Refused)?;
         let unknown = || refused("YouTube Music offers this song in no format that ytmcli can play");
         let formats = self.get_text(parse::manifest(&answer).ok_or_else(unknown)?)?;
@@ -371,11 +378,8 @@ impl YouTube {
         let answer = self.ask("player", watch(id, player.stamp))?;
         let playable = parse::playable(&answer).map_err(Failure::Refused)?;
         let mut sound = parse::sound(&answer).ok_or_else(|| refused("there is no AAC sound"))?;
-        let is_new = !player.is_prepared();
         let codes = player.solve(&sound.codes).map_err(|error| refused(&format!("{error:#}")))?;
-        if is_new {
-            self.shelf.save(player_id(path), player);
-        }
+        self.shelf.keep(player_id(path), player);
         sound.address = sound.address(&codes);
         sound.codes = Codes::default();
         let index = self.get(&format!("{}&range={}-{}", sound.address, sound.index.0, sound.index.1))?;
@@ -389,7 +393,7 @@ impl YouTube {
         path: &str,
     ) -> Result<&'a mut codes::Player, Failure> {
         let id = player_id(path);
-        if player.as_ref().is_none_or(|(old, _)| old != id) {
+        if player.as_ref().is_none_or(|(old, player)| old != id || player.is_lost()) {
             let new = match self.shelf.load(id) {
                 Some(player) => player,
                 None if path.starts_with("/s/player/") => {

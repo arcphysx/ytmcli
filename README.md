@@ -354,9 +354,14 @@ prints the same words.
 
 ### Memory
 
-The background player needs less than 30 MB of memory while music plays. It quits by
-itself after 30 minutes without music or an open player. The [benchmark](#benchmark)
-compares it with others.
+On a Mac, the background player needs about 11 MB of memory while music plays and 9 MB
+while it is paused. The full-screen player needs another 3 MB while it is open. The
+[benchmark](#benchmark) compares an older version with other apps.
+
+The background player quits by itself after 30 minutes without music or an open player.
+It remembers the song, the place in it and the queue, also after `ytm quit`: `ytm` shows
+them again, and `ytm play` goes on right there. They are in a file that only you can
+read, and it goes when you sign out.
 
 ## Build
 

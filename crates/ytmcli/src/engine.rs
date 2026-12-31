@@ -22,7 +22,7 @@ use std::{
 };
 use ytmcli_protocol::{
     Command, EngineMessage, Reply, Request, Response, Session, VERSION, clean_text, decode, encode, paths,
-    system::{UnixStream, detach},
+    system::{self, UnixStream, detach},
 };
 
 /// The version of this program. The engine carries the same one.
@@ -261,6 +261,10 @@ fn launch() -> Result<Child> {
     let mut command = std::process::Command::new(&program);
     if !in_keychain {
         command.arg("--no-keychain");
+    }
+    if cfg!(target_os = "macos") {
+        let (name, value) = system::THRIFT;
+        command.env(name, value);
     }
     command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     detach(&mut command).spawn().with_context(|| say::errors::engine_start(program.display()))

@@ -57,7 +57,7 @@ pub fn create_home() -> io::Result<PathBuf> {
     Ok(home)
 }
 
-/// The folder of the sign-in, and nothing else.
+/// The folder of everything that has to go when the user signs out.
 pub fn account() -> io::Result<PathBuf> {
     Ok(home()?.join("account"))
 }
@@ -65,6 +65,11 @@ pub fn account() -> io::Result<PathBuf> {
 /// The user's Google session.
 pub fn session() -> io::Result<PathBuf> {
     Ok(account()?.join("session"))
+}
+
+/// The queue, for the next start.
+pub fn queue() -> io::Result<PathBuf> {
+    Ok(account()?.join("queue.json"))
 }
 
 /// What the engine can get again at any time. macOS has a place of its own for that.

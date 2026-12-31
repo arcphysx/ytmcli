@@ -232,6 +232,14 @@ fn without_an_engine_nothing_starts_by_accident() {
     assert!(!failed.status.success() && text(&failed).contains("the player engine stopped"));
     let hint = format!("It was {NO_ENGINE}, because YTMCLI_ENGINE is set");
     assert!(text(&failed).contains(&hint), "{}", text(&failed));
+    // There is only something to go on with if a player left it behind.
+    for has_queue in [false, true] {
+        for command in ["play", "toggle"] {
+            assert_eq!(text(&home.run(&[command])).contains(&hint), has_queue, "{command}");
+        }
+        fs::create_dir_all(home.0.join("account")).unwrap();
+        fs::write(home.0.join("account/queue.json"), "").unwrap();
+    }
 }
 
 #[test]

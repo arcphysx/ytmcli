@@ -115,8 +115,8 @@ impl Display {
         if !shown.is_news(&self.shown) {
             return;
         }
-        if !shown.cover().is_empty() && shown.cover() != self.shown.cover() {
-            let (library, cover) = (self.library.clone(), shown.cover().to_owned());
+        if !shown.cover().is_empty() && sized(shown.cover()) != sized(self.shown.cover()) {
+            let (library, cover) = (self.library.clone(), sized(shown.cover()));
             thread::spawn(move || {
                 if let Ok(picture) = library.part(&cover) {
                     DispatchQueue::main().exec_async(move || show_picture(cover, &picture));
@@ -130,6 +130,15 @@ impl Display {
                 screen.update();
             });
         });
+    }
+}
+
+/// The address of the same picture, as small as it is shown. Lists have pictures
+/// of several sizes, and a large one stays in memory with all of its pixels.
+fn sized(address: &str) -> String {
+    match address.rsplit_once('=') {
+        Some((picture, _)) if picture.contains(".googleusercontent.com/") => format!("{picture}=w320-h320-l90-rj"),
+        _ => address.into(),
     }
 }
 
@@ -163,7 +172,7 @@ impl Screen {
             facts.push((MPMediaItemPropertyPlaybackDuration, number(shown.duration)));
             facts.push((MPNowPlayingInfoPropertyElapsedPlaybackTime, number(shown.position())));
             facts.push((MPNowPlayingInfoPropertyPlaybackRate, number(if shown.is_playing { 1.0 } else { 0.0 })));
-            if let Some((_, picture)) = self.picture.as_ref().filter(|(address, _)| *address == shown.cover()) {
+            if let Some((_, picture)) = self.picture.as_ref().filter(|(address, _)| *address == sized(shown.cover())) {
                 facts.push((MPMediaItemPropertyArtwork, picture.clone().into()));
             }
         }

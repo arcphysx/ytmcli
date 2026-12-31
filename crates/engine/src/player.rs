@@ -5,6 +5,7 @@ use crate::{
     deck::{Deck, Fill},
     hub::Hub,
     list::{After, List, More},
+    memory::{Memory, Place},
     meter::{BANDS, Meter, WINDOW},
     parse::{self, Listing},
     source::Source,
@@ -12,6 +13,7 @@ use crate::{
     youtube::{Failure, Library, Start},
 };
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{
         Arc,
@@ -33,6 +35,8 @@ const RESTART: f64 = 3.0;
 const FAILURES: usize = 3;
 /// How long to wait before looking for a song again when the connection fails.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// How long a pause may last before the speakers and the decoder go.
+const REST: Duration = Duration::from_secs(60);
 
 pub enum Event {
     Command {
@@ -74,6 +78,7 @@ pub struct Player {
     library: Arc<dyn Library>,
     sender: Sender<Event>,
     open: Open,
+    memory: Memory,
     speaker: Option<Box<dyn Speaker>>,
     list: List,
     now: Option<Now>,
@@ -81,6 +86,9 @@ pub struct Player {
     sources: HashMap<String, Search>,
     /// What the user wants, even if the song is still loading.
     is_playing: bool,
+    stopped_at: Instant,
+    /// After a long pause or a new start, nothing happens until the music goes on.
+    is_resting: bool,
     volume: u8,
     /// Who waits for the first sound: the client and its request.
     waiting: Option<(u64, u64)>,
@@ -115,17 +123,28 @@ enum Search {
 }
 
 impl Player {
-    pub fn new(hub: Arc<Hub>, library: Arc<dyn Library>, sender: Sender<Event>, open: Open, volume: u8) -> Self {
-        Self {
+    /// A player that is where the last one was.
+    pub fn new(
+        hub: Arc<Hub>,
+        library: Arc<dyn Library>,
+        sender: Sender<Event>,
+        open: Open,
+        volume: u8,
+        memory: Memory,
+    ) -> Self {
+        let mut player = Self {
             hub,
             library,
             sender,
             open,
+            memory,
             speaker: None,
             list: List::default(),
             now: None,
             sources: HashMap::new(),
             is_playing: false,
+            stopped_at: Instant::now(),
+            is_resting: false,
             volume: volume.min(100),
             waiting: None,
             answers: Vec::new(),
@@ -138,6 +157,29 @@ impl Player {
             last_levels: Instant::now(),
             last_news: Instant::now(),
             has_news: true,
+        };
+        player.go_back();
+        player.report();
+        player
+    }
+
+    /// Goes to where the music was before this start.
+    fn go_back(&mut self) {
+        let Some(Place { list, position, is_counted }) = self.memory.load() else { return };
+        self.list = list.into_owned();
+        self.list.take_up();
+        let song = self.list.current().cloned();
+        self.now = song.map(|song| Now { song, start: position, deck: None, has_ended: false, is_counted });
+        self.is_resting = true;
+        self.hub.set_queue(self.list.queue());
+    }
+
+    fn remember(&self) {
+        let Some(now) = &self.now else { return };
+        let position = if now.has_ended { 0.0 } else { self.position() };
+        let place = Place { list: Cow::Borrowed(&self.list), position, is_counted: now.is_counted };
+        if let Err(error) = self.memory.save(&place) {
+            eprintln!("cannot remember the queue: {error}");
         }
     }
 
@@ -159,9 +201,10 @@ impl Player {
                 watch(&self.state());
             }
         }
-        if let Some(mut speaker) = self.speaker {
+        if let Some(speaker) = &mut self.speaker {
             speaker.pause();
         }
+        self.remember();
     }
 
     // ---- What happens ----
@@ -208,13 +251,7 @@ impl Player {
                     now.song.liked = Some(on);
                 }
             }
-            Event::SpeakerLost => {
-                let position = self.position();
-                self.speaker = None;
-                if let Some(now) = &mut self.now {
-                    (now.start, now.deck) = (position, None);
-                }
-            }
+            Event::SpeakerLost => self.close_speaker(),
             Event::Listed { .. } | Event::More { .. } | Event::Wake | Event::Quit => {}
         }
     }
@@ -311,10 +348,27 @@ impl Player {
     }
 
     fn stop(&mut self) {
-        self.is_playing = false;
+        (self.is_playing, self.stopped_at) = (false, Instant::now());
         if let Some(speaker) = &mut self.speaker {
             speaker.pause();
         }
+    }
+
+    /// The song goes on from here when there are speakers again.
+    fn close_speaker(&mut self) {
+        let position = self.position();
+        self.speaker = None;
+        if let Some(now) = &mut self.now {
+            (now.start, now.deck) = (position, None);
+        }
+    }
+
+    /// Gives back what only playing needs. What is loaded of the songs stays, so
+    /// that nothing has to be loaded again.
+    fn rest(&mut self) {
+        self.close_speaker();
+        self.is_resting = true;
+        self.remember();
     }
 
     fn seek(&mut self, seconds: f64) -> Result<(), String> {
@@ -508,6 +562,10 @@ impl Player {
 
     /// Keeps the music going. Returns when to call this again, at the latest.
     pub fn step(&mut self) -> Option<Duration> {
+        self.is_resting &= !self.is_playing;
+        if self.is_resting {
+            return self.show_levels();
+        }
         self.prepare();
         if !self.attach() {
             return Some(Duration::ZERO);
@@ -532,6 +590,14 @@ impl Player {
                 }
                 Fill::End | Fill::Failed(_) => pause = pause.map(|pause| pause.min(Duration::from_secs_f64(left))),
                 Fill::Full | Fill::Loading => {}
+            }
+        }
+        if !self.is_playing && self.speaker.is_some() {
+            let left = REST.saturating_sub(self.stopped_at.elapsed());
+            if left.is_zero() {
+                self.rest();
+            } else {
+                pause = Some(left);
             }
         }
         let levels = self.show_levels();
@@ -592,6 +658,8 @@ impl Player {
         now.is_counted = true;
         let (library, id) = (self.library.clone(), now.song.id.clone());
         thread::spawn(move || library.played(&id));
+        // In case that the computer is switched off while the music plays.
+        self.remember();
     }
 
     fn load(&mut self, source: Arc<Source>, start: f64) -> Result<(), String> {
@@ -688,7 +756,15 @@ mod tests {
     use super::*;
     use crate::{deck::tests::silence, source::tests::Shelf, youtube::lock};
     use rtrb::Consumer;
-    use std::sync::{Mutex, atomic::Ordering::Relaxed, mpsc::channel};
+    use std::{
+        env, fs,
+        path::PathBuf,
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering::Relaxed},
+            mpsc::channel,
+        },
+    };
     use ytmcli_protocol::{EngineMessage, Queue, Response};
 
     const RATE: u32 = 44_100;
@@ -740,10 +816,21 @@ mod tests {
         hub: Arc<Hub>,
         room: Arc<Mutex<Room>>,
         shelf: Arc<Shelf>,
+        file: Arc<File>,
+    }
+
+    /// What the player remembers, until the test is over.
+    struct File(PathBuf);
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
     }
 
     fn listing(ids: &[&str], more: Option<&str>) -> Listing {
-        let song = |id: &&str| Track { id: id.to_string(), title: format!("Title {id}"), ..Track::default() };
+        let all = Track { length: "0:10".into(), ..Track::default() };
+        let song = |id: &&str| Track { id: id.to_string(), title: format!("Title {id}"), ..all.clone() };
         Listing { songs: ids.iter().map(song).collect(), more: more.map(Into::into), ..Listing::default() }
     }
 
@@ -752,6 +839,19 @@ mod tests {
         fn new(listings: impl IntoIterator<Item = Listing>) -> Self {
             let shelf = Shelf::new(silence(2));
             *lock(&shelf.listings) = listings.into_iter().collect::<Vec<_>>().into_iter().rev().collect();
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            let name = format!("ytmcli-queue-{}-{}.json", std::process::id(), COUNT.fetch_add(1, Relaxed));
+            Self::start_with(shelf, Arc::new(File(env::temp_dir().join(name))))
+        }
+
+        /// Quits, and starts again.
+        fn restart(self) -> Self {
+            let _ = self.player.sender.send(Event::Quit);
+            self.player.run(&self.events, |_| {});
+            Self::start_with(self.shelf, self.file)
+        }
+
+        fn start_with(shelf: Arc<Shelf>, file: Arc<File>) -> Self {
             let (hub, room) = (Arc::<Hub>::default(), Arc::<Mutex<Room>>::default());
             let (sender, events) = channel();
             let speakers = room.clone();
@@ -763,11 +863,12 @@ mod tests {
                     false => Ok(Box::new(FakeSpeaker(speakers.clone())) as Box<dyn Speaker>),
                 }
             };
-            let player = Player::new(hub.clone(), shelf.clone(), sender, Box::new(open), 80);
+            let memory = Memory(file.0.clone());
+            let player = Player::new(hub.clone(), shelf.clone(), sender, Box::new(open), 80, memory);
             let (send, messages) = channel();
             let client = hub.connect(send);
             messages.try_iter().count();
-            Self { player, events, messages, client, hub, room, shelf }
+            Self { player, events, messages, client, hub, room, shelf, file }
         }
 
         /// Lets everything happen that does not need time to pass.
@@ -1109,6 +1210,75 @@ mod tests {
     }
 
     #[test]
+    fn a_long_pause_gives_the_speakers_back_and_loads_nothing_again() {
+        let mut stage = Stage::new([listing(&["a", "b"], None)]);
+        stage.start("a").unwrap();
+        stage.listen(3.0);
+        stage.ask(Command::Pause).unwrap();
+        assert!(stage.player.step().is_some_and(|pause| pause <= REST) && stage.player.speaker.is_some());
+        let loaded = lock(&stage.shelf.log).clone();
+        stage.player.stopped_at -= REST;
+        stage.settle();
+        assert!(stage.player.speaker.is_none() && stage.player.step().is_none());
+        assert_eq!(stage.now(), now("a", 3.0, false));
+        stage.ask(Command::SeekBy(1.0)).unwrap();
+        assert!(stage.player.speaker.is_none());
+        stage.ask(Command::Play).unwrap();
+        assert_eq!((stage.now(), lock(&stage.room).opened), (now("a", 4.0, true), 2));
+        assert_eq!((lock(&stage.room).volume, lock(&stage.shelf.log).clone()), (0.8, loaded));
+        stage.listen(2.0);
+        assert_eq!(stage.now(), now("a", 6.0, true));
+    }
+
+    #[test]
+    fn the_music_is_where_it_was_after_a_new_start() {
+        let mut stage = Stage::new([listing(&["a", "b", "c", "d"], Some("rest")), listing(&["e"], None)]);
+        stage.start("a").unwrap();
+        stage.ask(Command::Next).unwrap();
+        stage.ask(Command::Repeat).unwrap();
+        stage.listen(6.0);
+        let (queue, loaded) = (stage.queue(), lock(&stage.shelf.log).clone());
+        let mut stage = stage.restart();
+        stage.settle();
+        let state = stage.player.state();
+        assert_eq!((stage.now(), stage.queue(), state.duration), (now("b", 6.0, false), queue, 10.0));
+        assert_eq!((state.track.unwrap().title.as_str(), state.repeat), ("Title b", Some(Repeat::All)));
+        // Until the music goes on, nobody is asked for anything.
+        assert_eq!((lock(&stage.shelf.log).clone(), lock(&stage.room).opened), (loaded, 0));
+        stage.ask(Command::Play).unwrap();
+        stage.listen(1.0);
+        assert_eq!(stage.now(), now("b", 7.0, true));
+        stage.listen(3.5);
+        assert_eq!(stage.now(), now("c", 0.5, true));
+        // Nor does a song count twice.
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(lock(&stage.shelf.log).iter().filter(|line| *line == "played b").count(), 1);
+    }
+
+    #[test]
+    fn another_choice_after_a_new_start_leaves_the_old_song_alone() {
+        let mut stage = Stage::new([listing(&["a", "b"], None)]);
+        stage.start("a").unwrap();
+        let mut stage = stage.restart();
+        assert_eq!(stage.now(), now("a", 0.0, false));
+        lock(&stage.shelf.listings).push(listing(&["x", "y"], None));
+        stage.player.handle(Event::Command { client: stage.client, id: 5, command: Command::PlayPlaylist("p".into()) });
+        stage.player.step();
+        assert!(stage.player.sources.is_empty());
+        stage.settle();
+        assert_eq!((stage.now(), stage.queue()), (now("x", 0.0, true), queue(&["x", "y"], 0)));
+    }
+
+    #[test]
+    fn a_damaged_memory_is_no_memory() {
+        let stage = Stage::new([]);
+        for text in ["", "{}", "[", r#"{"list":{"items":[],"current":3},"position":1}"#] {
+            fs::write(&stage.file.0, text).unwrap();
+            assert!(Memory(stage.file.0.clone()).load().is_none());
+        }
+    }
+
+    #[test]
     fn levels_are_only_measured_while_someone_looks() {
         let mut stage = Stage::new([listing(&["a", "b"], None)]);
         stage.start("a").unwrap();
@@ -1131,6 +1301,6 @@ mod tests {
             levels(&mut stage);
         }
         assert!(levels(&mut stage).is_empty());
-        assert_eq!(stage.player.step(), None);
+        assert!(stage.player.step().is_some_and(|pause| pause > LEVELS));
     }
 }

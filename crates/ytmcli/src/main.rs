@@ -278,7 +278,7 @@ fn run(arguments: Arguments) -> Result<()> {
     match task {
         Task::Play { query } => commands::play(&query.join(" ")),
         Task::Pause => commands::send(Command::Pause),
-        Task::Toggle => commands::send(Command::Toggle),
+        Task::Toggle => commands::go_on(Command::Toggle),
         Task::Next => commands::send(Command::Next),
         Task::Prev => commands::send(Command::Previous),
         Task::Seek { target } => commands::seek(target),
@@ -335,6 +335,8 @@ fn run(arguments: Arguments) -> Result<()> {
 
 fn full_screen() -> Result<()> {
     ensure!(stdin().is_terminal() && stdout().is_terminal(), say::errors::no_terminal());
+    #[cfg(target_os = "macos")]
+    ytmcli_protocol::system::be_thrifty();
     let installation = Installation::find();
     if let Some(message) = tui::run(installation)? {
         println!("{message}");

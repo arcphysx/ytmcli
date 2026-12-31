@@ -9,14 +9,15 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use rquickjs::{Context, Function, Object, Runtime};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
-    io::{Read, Write, stdin, stdout},
+    env,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write, stdin, stdout},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
+use ytmcli_protocol::system;
 
 /// Makes this program a solver instead of a player.
 pub const OPTION: &str = "--solve";
@@ -42,13 +43,19 @@ const MEMORY: usize = 1 << 30;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// YouTube's web player.
-#[derive(Clone)]
 pub struct Player {
     /// Tells the servers which recipe is in use.
     pub stamp: u64,
-    code: Arc<str>,
-    /// Finding the recipe takes seconds. Here, that is already done.
-    is_prepared: bool,
+    code: Code,
+}
+
+/// Finding the recipe takes seconds. In a prepared player, that is already done.
+enum Code {
+    New(String),
+    Prepared(String),
+    /// A prepared one on the [`Shelf`]. It has several megabytes, and only the
+    /// solver needs them, for a moment.
+    Kept(PathBuf),
 }
 
 /// The codes in an address.
@@ -61,11 +68,12 @@ pub struct Codes {
 
 impl Player {
     pub fn new(code: &str) -> Option<Self> {
-        Some(Self { stamp: stamp(code)?, code: code.into(), is_prepared: false })
+        Some(Self { stamp: stamp(code)?, code: Code::New(code.into()) })
     }
 
-    pub fn is_prepared(&self) -> bool {
-        self.is_prepared
+    /// Whether someone has emptied the shelf.
+    pub fn is_lost(&self) -> bool {
+        matches!(&self.code, Code::Kept(file) if !file.exists())
     }
 
     /// Turns the codes that YouTube sent into those that it wants to see. The
@@ -74,7 +82,7 @@ impl Player {
         // Not every address has both.
         let wanted = [("n", &codes.n), ("sig", &codes.signature)].into_iter().filter(|(_, code)| !code.is_empty());
         let requests: Value = wanted.map(|(kind, code)| json!({ "type": kind, "challenges": [code] })).collect();
-        let kind = if self.is_prepared { "preprocessed" } else { "player" };
+        let kind = if matches!(self.code, Code::New(_)) { "player" } else { "preprocessed" };
         let mut answer: Value = serde_json::from_str(&run_apart(kind, &requests.to_string(), &self.code)?)?;
         let solved = |code: &String| {
             let answers = answer["responses"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -84,9 +92,18 @@ impl Player {
         };
         let codes = Codes { n: solved(&codes.n)?, signature: solved(&codes.signature)? };
         if let Value::String(code) = answer["preprocessed_player"].take() {
-            (self.code, self.is_prepared) = (code.into(), true);
+            self.code = Code::Prepared(code);
         }
         Ok(codes)
+    }
+}
+
+impl Code {
+    fn read(&self) -> Result<String> {
+        Ok(match self {
+            Self::New(code) | Self::Prepared(code) => code.clone(),
+            Self::Kept(file) => fs::read_to_string(file)?,
+        })
     }
 }
 
@@ -101,16 +118,19 @@ fn stamp(code: &str) -> Option<u64> {
 }
 
 /// Runs the solver in a process of its own.
-fn run_apart(kind: &str, requests: &str, code: &str) -> Result<String> {
+fn run_apart(kind: &str, requests: &str, code: &Code) -> Result<String> {
     // The tests are another program, which can't be started as a solver.
     if cfg!(test) {
-        return run(kind.into(), requests.into(), code.into());
+        return run(kind.into(), requests.into(), code.read()?);
     }
     let mut command = Command::new(env::current_exe()?);
-    command.args([OPTION, kind, requests]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.args([OPTION, kind, requests]).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.stdin(if let Code::Kept(file) = code { File::open(file)?.into() } else { Stdio::piped() });
     let mut solver = command.spawn().context("the solver does not start")?;
     // It reads everything before it answers, so neither waits for the other.
-    solver.stdin.take().context("the solver is deaf")?.write_all(code.as_bytes())?;
+    if let (Some(mut stdin), Code::New(code) | Code::Prepared(code)) = (solver.stdin.take(), code) {
+        stdin.write_all(code.as_bytes())?;
+    }
     let answer = solver.wait_with_output()?;
     if !answer.status.success() {
         bail!("the solver failed: {}", String::from_utf8_lossy(&answer.stderr).trim());
@@ -154,7 +174,7 @@ fn run(kind: String, requests: String, code: String) -> Result<String> {
     thread.join().map_err(|_| anyhow!("it crashed"))?
 }
 
-/// Keeps a prepared player for the next start.
+/// Keeps a prepared player, for this start and the next ones.
 pub struct Shelf(pub PathBuf);
 
 impl Shelf {
@@ -164,23 +184,27 @@ impl Shelf {
     }
 
     pub fn load(&self, id: &str) -> Option<Player> {
-        let text = fs::read_to_string(self.path(id)?).ok()?;
-        let (stamp, code) = text.split_once('\n')?;
-        Some(Player { stamp: stamp.strip_prefix("// ")?.parse().ok()?, code: code.into(), is_prepared: true })
+        let path = self.path(id)?;
+        let mut first = String::new();
+        BufReader::new(File::open(&path).ok()?).take(100).read_line(&mut first).ok()?;
+        let stamp = first.strip_prefix("// ")?.strip_suffix('\n')?.parse().ok()?;
+        Some(Player { stamp, code: Code::Kept(path) })
     }
 
-    /// Only the newest one is kept.
-    pub fn save(&self, id: &str, player: &Player) {
-        let Some(path) = self.path(id).filter(|_| player.is_prepared) else { return };
+    /// Moves a prepared player out of the memory. Only the newest one is kept.
+    pub fn keep(&self, id: &str, player: &mut Player) {
+        let (Some(path), Code::Prepared(code)) = (self.path(id), &player.code) else { return };
         let is_old = |name: &str| name.starts_with("player-") && name.ends_with(".js");
         for entry in fs::read_dir(&self.0).into_iter().flatten().flatten() {
             if entry.file_name().to_str().is_some_and(is_old) {
                 let _ = fs::remove_file(entry.path());
             }
         }
-        let text = format!("// {}\n{}", player.stamp, player.code);
-        if let Err(error) = fs::create_dir_all(&self.0).and_then(|()| fs::write(path, text)) {
-            eprintln!("cannot keep the prepared player: {error}");
+        // To the solver, the first line is a comment.
+        let text = format!("// {}\n{code}", player.stamp);
+        match system::save(&path, text.as_bytes()) {
+            Ok(()) => player.code = Code::Kept(path),
+            Err(error) => eprintln!("cannot keep the prepared player: {error}"),
         }
     }
 }
@@ -210,12 +234,20 @@ mod tests {
     fn only_the_newest_player_is_kept() {
         let folder = std::env::temp_dir().join(format!("ytmcli-codes-{}", std::process::id()));
         let shelf = Shelf(folder.clone());
-        let player = |code: &str| Player { stamp: 5, code: code.into(), is_prepared: true };
-        shelf.save("one", &player("first\nsecond"));
-        assert_eq!(&*shelf.load("one").unwrap().code, "first\nsecond");
-        shelf.save("two", &player("x"));
-        assert!(shelf.load("one").is_none() && shelf.load("two").is_some_and(|player| player.stamp == 5));
-        shelf.save("../three", &player("x"));
+        let keep = |id: &str, code: &str| {
+            let mut player = Player { stamp: 5, code: Code::Prepared(code.into()) };
+            shelf.keep(id, &mut player);
+            player.code
+        };
+        assert!(matches!(keep("one", "first\nsecond"), Code::Kept(_)));
+        let mut one = shelf.load("one").unwrap();
+        assert_eq!((one.stamp, one.code.read().unwrap().as_str(), one.is_lost()), (5, "// 5\nfirst\nsecond", false));
+        // Nothing has changed in it.
+        shelf.keep("one", &mut one);
+        keep("two", "x");
+        assert!(shelf.load("one").is_none() && one.is_lost() && shelf.load("two").is_some());
+        // Without a place on the shelf, it stays in the memory.
+        assert!(matches!(keep("../three", "x"), Code::Prepared(_)));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(folder).unwrap();
     }

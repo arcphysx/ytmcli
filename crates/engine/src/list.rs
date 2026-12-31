@@ -1,6 +1,7 @@
 //! The queue: which song is next, and in what order.
 
 use crate::parse::Listing;
+use serde::{Deserialize, Serialize};
 use std::hash::{BuildHasher, RandomState};
 use ytmcli_protocol::{Queue, Repeat, Track};
 
@@ -8,7 +9,7 @@ use ytmcli_protocol::{Queue, Repeat, Track};
 const RESERVE: usize = 8;
 const LAST_RESERVE: usize = 2;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct List {
     items: Vec<Item>,
     current: usize,
@@ -19,7 +20,7 @@ pub struct List {
     added: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Item {
     /// Its place without shuffling.
     place: usize,
@@ -27,7 +28,7 @@ struct Item {
 }
 
 /// What to ask YouTube Music for to get more songs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum More {
     /// The rest of this queue.
     Rest(String),
@@ -90,10 +91,21 @@ impl List {
                 self.added += 1;
             }
         }
-        let last = self.items.last().map(|item| More::Similar(item.song.id.clone()));
-        self.more = listing.more.map(More::Rest).or(last).filter(|_| self.len() > first);
+        self.more = listing.more.map(More::Rest).or(self.similar()).filter(|_| self.len() > first);
         if self.is_shuffled {
             shuffle(&mut self.items[first..]);
+        }
+    }
+
+    fn similar(&self) -> Option<More> {
+        self.items.last().map(|item| More::Similar(item.song.id.clone()))
+    }
+
+    /// Takes up a queue from before. YouTube Music's radios don't wait that long,
+    /// so another one follows.
+    pub fn take_up(&mut self) {
+        if self.is_endless && matches!(self.more, Some(More::Rest(_))) {
+            self.more = self.similar();
         }
     }
 
@@ -272,6 +284,18 @@ mod tests {
         list.select(49);
         list.append(listing(0..50, Some("the same")));
         assert_eq!((list.wanted(), list.next()), (None, After::Nothing));
+    }
+
+    #[test]
+    fn a_radio_from_before_goes_on_with_similar_songs() {
+        let mut radio = list(3, None);
+        radio.append(Listing { is_endless: true, ..listing([3], Some("old")) });
+        let mut playlist = list(3, Some("the rest"));
+        radio.take_up();
+        playlist.take_up();
+        assert_eq!((radio.wanted(), playlist.wanted()), (None, Some(&rest("the rest"))));
+        radio.select(3);
+        assert_eq!(radio.wanted(), Some(&More::Similar("3".into())));
     }
 
     #[test]

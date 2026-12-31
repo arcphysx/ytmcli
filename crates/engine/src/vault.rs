@@ -2,11 +2,7 @@
 
 use anyhow::{Context, Result, anyhow};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::PathBuf,
-};
+use std::{fs, io::ErrorKind, path::PathBuf};
 use ytmcli_protocol::system;
 
 /// What an encrypted file starts with.
@@ -56,14 +52,7 @@ impl Vault {
             let nonce = cipher.seal_in_place_append_tag(Aad::from(MARK), &mut data)?;
             data = [MARK, nonce.as_ref(), &data].concat();
         }
-        if let Some(folder) = self.file.parent() {
-            system::private_folder().recursive(true).create(folder)?;
-        }
-        // Written aside first, so that a crash can't leave half a file.
-        let draft = self.file.with_extension("new");
-        let _ = fs::remove_file(&draft);
-        system::private_file().open(&draft)?.write_all(&data)?;
-        Ok(fs::rename(draft, &self.file)?)
+        Ok(system::save(&self.file, &data)?)
     }
 }
 

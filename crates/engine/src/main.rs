@@ -3,12 +3,14 @@
 //! It asks the servers for a song the way YouTube's own apps do, decodes the
 //! sound as it arrives, and never writes any of it to the disk.
 
+mod answer;
 mod browser;
 mod codes;
 mod deck;
 mod hub;
 mod keys;
 mod list;
+mod memory;
 mod meter;
 mod mp4;
 mod parse;
@@ -28,6 +30,7 @@ mod youtube;
 use crate::{
     codes::Shelf,
     hub::Hub,
+    memory::Memory,
     player::{Event, Player},
     server::Engine,
     session::Session,
@@ -43,12 +46,15 @@ use std::{
     thread,
     time::Duration,
 };
-use ytmcli_protocol::paths;
+use ytmcli_protocol::{Player as State, paths, system};
 
 /// How often to look for the servers while they can't be reached.
 const RECONNECT: Duration = Duration::from_secs(10);
 
 fn main() -> anyhow::Result<()> {
+    // It has done its work, and is not meant for the browser that the user signs in with.
+    // SAFETY: There are no other threads yet.
+    unsafe { std::env::remove_var(system::THRIFT.0) };
     let has = |option: &str| std::env::args().any(|argument| argument == option);
     if has(codes::OPTION) {
         return codes::main();
@@ -73,7 +79,6 @@ fn main() -> anyhow::Result<()> {
     let (sender, events) = channel();
     let engine = Engine { hub: hub.clone(), youtube: youtube.clone(), player: sender.clone(), window: Arc::default() };
     let window = engine.window.clone();
-    server::serve(listener, engine);
 
     let connection = youtube.clone();
     thread::spawn(move || {
@@ -93,16 +98,24 @@ fn main() -> anyhow::Result<()> {
         let speaker = System::open(is_muted, move || drop(lost.send(Event::SpeakerLost)))?;
         Ok(Box::new(speaker) as Box<dyn Speaker>)
     };
-    let player = Player::new(hub, youtube, sender, Box::new(open), volume.load());
+    let memory = Memory(paths::queue()?);
+    let player = Player::new(hub, youtube, sender, Box::new(open), volume.load(), memory);
+    // Whoever connects first already hears about the song from before.
+    server::serve(listener, engine);
     let display = keys.display();
     thread::spawn(move || {
         let mut last = volume.load();
         let mut display = display;
+        let mut has_played = false;
         player.run(&events, |state| {
             if std::mem::replace(&mut last, state.volume) != state.volume {
                 volume.save(state.volume);
             }
-            display.show(state);
+            // A song from before only counts for the system once it plays. Until
+            // then, the keys may belong to another app.
+            has_played |= state.playing;
+            let track = state.track.clone().filter(|_| has_played);
+            display.show(&State { track, ..state.clone() });
         });
         window.close();
         // The next engine may start as soon as this is gone.

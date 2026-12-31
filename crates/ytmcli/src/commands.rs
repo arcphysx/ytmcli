@@ -41,6 +41,12 @@ pub fn send(command: Command) -> Result<()> {
     running()?.ask(command).map(drop)
 }
 
+/// Goes on with the music, even if the player has quit since then.
+pub fn go_on(command: Command) -> Result<()> {
+    let mut engine = if paths::queue()?.exists() { started()? } else { running()? };
+    engine.ask(command).map(drop)
+}
+
 fn status_of(engine: &mut Engine) -> Result<(Session, Player)> {
     match engine.ask(Command::Status)? {
         Reply::Status { session, player } => Ok((session, player)),
@@ -76,7 +82,7 @@ fn print_tracks(tracks: &[Track], current: Option<usize>) {
 /// Plays the best match, or continues when there is nothing to look for.
 pub fn play(query: &str) -> Result<()> {
     if query.is_empty() {
-        return send(Command::Play);
+        return go_on(Command::Play);
     }
     let mut engine = started()?;
     let tracks = tracks_of(&mut engine, Command::Search(query.into()))?;

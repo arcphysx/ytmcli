@@ -23,6 +23,9 @@ pub fn agent(limit: Duration, server: &str) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(limit))
         .user_agent(concat!("ytmcli/", env!("CARGO_PKG_VERSION")))
+        // Several connections stay open, each with buffers of its own.
+        .input_buffer_size(64 << 10)
+        .output_buffer_size(32 << 10)
         .build()
         .into()
 }
