@@ -7,6 +7,8 @@ from before.
 
 ## Unreleased
 
+## 0.6.0 (2026-12-31)
+
 - **ytmcli remembers your music.** When the background player quits, after 30 minutes
   without music or with `ytm quit`, the song, the place in it and the queue are still there
   the next time. `ytm play` goes on where you stopped.
