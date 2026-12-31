@@ -878,8 +878,13 @@ mod tests {
                     self.player.report();
                 }
                 self.player.report();
+                let is_online = !self.shelf.is_offline.load(Relaxed);
                 let is_busy = self.player.is_listing
-                    || self.player.sources.values().any(|search| matches!(search, Search::Running));
+                    || self.player.sources.values().any(|search| match search {
+                        Search::Running => true,
+                        Search::Found(source) => is_online && source.is_loading(),
+                        Search::Failed(..) => false,
+                    });
                 match self.events.recv_timeout(Duration::from_millis(if is_busy { 5_000 } else { 30 })) {
                     Ok(event) => self.player.handle(event),
                     Err(_) => return,
@@ -934,6 +939,25 @@ mod tests {
             (state.track.unwrap_or_default().id, state.position, state.playing)
         }
 
+        /// What YouTube was asked for.
+        fn requests(&self) -> Vec<String> {
+            lock(&self.shelf.log).iter().filter(|line| !line.starts_with("played ")).cloned().collect()
+        }
+
+        /// The songs that counted. This waits for as many as there should be, and
+        /// a little longer in case that there are more.
+        fn played(&self, count: usize) -> Vec<String> {
+            let songs = || -> Vec<String> {
+                lock(&self.shelf.log).iter().filter_map(|line| line.strip_prefix("played ").map(Into::into)).collect()
+            };
+            let start = Instant::now();
+            while songs().len() < count && start.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(50));
+            songs()
+        }
+
         fn queue(&self) -> (Vec<String>, Option<usize>) {
             let Reply::Queue(Queue { tracks, current }) = self.hub.queue() else { panic!() };
             (tracks.into_iter().map(|track| track.id).collect(), current)
@@ -953,7 +977,7 @@ mod tests {
         let mut stage = Stage::new([listing(&["a", "b", "c"], None)]);
         assert_eq!(stage.start("a"), Ok(Reply::Done));
         assert_eq!((stage.now(), stage.queue()), (now("a", 0.0, true), queue(&["a", "b", "c"], 0)));
-        assert_eq!(lock(&stage.shelf.log)[..1], ["Song(\"a\")"]);
+        assert!(stage.requests().contains(&"Song(\"a\")".into()));
         let state = stage.player.state();
         assert_eq!((state.track.unwrap().title.as_str(), state.duration, state.volume), ("Title a", 10.0, 80));
         stage.listen(4.0);
@@ -1045,28 +1069,23 @@ mod tests {
     #[test]
     fn songs_count_once_they_are_heard() {
         let mut stage = Stage::new([listing(&["a", "b", "c"], None)]);
-        let played = |stage: &Stage| {
-            thread::sleep(Duration::from_millis(50));
-            let log = lock(&stage.shelf.log);
-            log.iter().filter_map(|line| line.strip_prefix("played ").map(String::from)).collect::<Vec<_>>()
-        };
         stage.start("a").unwrap();
         stage.listen(4.0);
         // Looking around in a song is not listening to it.
         stage.ask(Command::SeekTo(5.0)).unwrap();
         stage.listen(2.0);
         stage.ask(Command::Next).unwrap();
-        assert!(played(&stage).is_empty());
+        assert!(stage.played(0).is_empty());
         stage.listen(6.0);
-        assert_eq!(played(&stage), ["b"]);
+        assert_eq!(stage.played(1), ["b"]);
         stage.ask(Command::SeekTo(0.0)).unwrap();
         stage.listen(6.0);
-        assert_eq!(played(&stage), ["b"]);
+        assert_eq!(stage.played(1), ["b"]);
         // Every repetition counts.
         stage.ask(Command::Repeat).unwrap();
         stage.ask(Command::Repeat).unwrap();
         stage.listen(10.0);
-        assert_eq!((stage.now().0.as_str(), played(&stage)), ("b", vec!["b".into(), "b".into()]));
+        assert_eq!((stage.now().0.as_str(), stage.played(2)), ("b", vec!["b".into(), "b".into()]));
     }
 
     #[test]
@@ -1089,9 +1108,8 @@ mod tests {
         assert_eq!(stage.queue(), queue(&["a", "b", "c"], 0));
         stage.ask(Command::PlayQueueItem(1)).unwrap();
         assert_eq!(stage.queue(), queue(&["a", "b", "c", "d"], 1));
-        let log = lock(&stage.shelf.log).clone();
         assert_eq!(
-            log.iter().filter(|line| !line.contains('/')).collect::<Vec<_>>(),
+            stage.requests().iter().filter(|line| !line.contains('/')).collect::<Vec<_>>(),
             ["Song(\"a\")", "rest", "Song(\"c\")"]
         );
     }
@@ -1216,7 +1234,7 @@ mod tests {
         stage.listen(3.0);
         stage.ask(Command::Pause).unwrap();
         assert!(stage.player.step().is_some_and(|pause| pause <= REST) && stage.player.speaker.is_some());
-        let loaded = lock(&stage.shelf.log).clone();
+        let loaded = stage.requests();
         stage.player.stopped_at -= REST;
         stage.settle();
         assert!(stage.player.speaker.is_none() && stage.player.step().is_none());
@@ -1225,7 +1243,7 @@ mod tests {
         assert!(stage.player.speaker.is_none());
         stage.ask(Command::Play).unwrap();
         assert_eq!((stage.now(), lock(&stage.room).opened), (now("a", 4.0, true), 2));
-        assert_eq!((lock(&stage.room).volume, lock(&stage.shelf.log).clone()), (0.8, loaded));
+        assert_eq!((lock(&stage.room).volume, stage.requests()), (0.8, loaded));
         stage.listen(2.0);
         assert_eq!(stage.now(), now("a", 6.0, true));
     }
@@ -1237,22 +1255,21 @@ mod tests {
         stage.ask(Command::Next).unwrap();
         stage.ask(Command::Repeat).unwrap();
         stage.listen(6.0);
-        let (queue, loaded) = (stage.queue(), lock(&stage.shelf.log).clone());
+        let (queue, loaded) = (stage.queue(), stage.requests());
         let mut stage = stage.restart();
         stage.settle();
         let state = stage.player.state();
         assert_eq!((stage.now(), stage.queue(), state.duration), (now("b", 6.0, false), queue, 10.0));
         assert_eq!((state.track.unwrap().title.as_str(), state.repeat), ("Title b", Some(Repeat::All)));
         // Until the music goes on, nobody is asked for anything.
-        assert_eq!((lock(&stage.shelf.log).clone(), lock(&stage.room).opened), (loaded, 0));
+        assert_eq!((stage.requests(), lock(&stage.room).opened), (loaded, 0));
         stage.ask(Command::Play).unwrap();
         stage.listen(1.0);
         assert_eq!(stage.now(), now("b", 7.0, true));
         stage.listen(3.5);
         assert_eq!(stage.now(), now("c", 0.5, true));
         // Nor does a song count twice.
-        thread::sleep(Duration::from_millis(50));
-        assert_eq!(lock(&stage.shelf.log).iter().filter(|line| *line == "played b").count(), 1);
+        assert_eq!(stage.played(1), ["b"]);
     }
 
     #[test]

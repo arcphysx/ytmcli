@@ -213,6 +213,13 @@ pub mod tests {
         }
     }
 
+    impl Source {
+        /// Whether parts are missing that should be there soon.
+        pub fn is_loading(&self) -> bool {
+            lock(&self.shared.state).missing().is_some()
+        }
+    }
+
     impl Library for Shelf {
         fn known(&self, _: &str) -> Option<Track> {
             None
